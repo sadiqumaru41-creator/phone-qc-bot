@@ -1,4 +1,18 @@
 
+function buildDualInlineKeyboard(infoUrl, cameraUrl, dashboardUrl = "") {
+  const rows = [
+    [
+      { text: LINK_BUTTON_TEXT, url: infoUrl },
+      { text: CAMERA_BUTTON_TEXT, url: cameraUrl }
+    ]
+  ];
+  if (dashboardUrl) {
+    rows.push([{ text: "Open Dashboard", url: dashboardUrl }]);
+  }
+  return { inline_keyboard: rows };
+}
+
+
 function dataUrlToBlob(dataUrl) {
   const parts = String(dataUrl || "").split(",");
   if (parts.length < 2) return null;
@@ -43,11 +57,15 @@ async function handleBalanceAction(env, token, chatId, user) {
     getKvCredit(env, `credit:${workerId}`),
     getKvCredit(env, `cam_credit:${workerId}`)
   ]);
-  const text = formatBalanceCard(user, infoCredits ?? 0, camCredits ?? 0);
+  const dashUrl = (env && (env.DASHBOARD_URL || env.WEB_DASHBOARD_URL)) || "";
+  const text = formatBalanceCard(user, infoCredits ?? 0, camCredits ?? 0, dashUrl);
+  const markup = dashUrl
+    ? { inline_keyboard: [[{ text: "Open Dashboard", url: dashUrl }]] }
+    : buildMainMenuKeyboard(true);
   await tg(token, "sendMessage", {
     chat_id: chatId,
     text,
-    reply_markup: buildMainMenuKeyboard(true)
+    reply_markup: markup
   });
 }
 
@@ -69,7 +87,12 @@ async function handleCheckInfoAction(env, token, origin, chatId, user) {
     chat_id: chatId,
     text: card,
     reply_markup: {
-      inline_keyboard: [[{ text: LINK_BUTTON_TEXT, url: res.url }]]
+      inline_keyboard: [
+        [{ text: LINK_BUTTON_TEXT, url: res.url }],
+        ...((env && (env.DASHBOARD_URL || env.WEB_DASHBOARD_URL))
+          ? [[{ text: "Open Dashboard", url: env.DASHBOARD_URL || env.WEB_DASHBOARD_URL }]]
+          : [])
+      ]
     }
   });
 }
@@ -92,7 +115,12 @@ async function handleCameraInfoAction(env, token, origin, chatId, user) {
     chat_id: chatId,
     text: card,
     reply_markup: {
-      inline_keyboard: [[{ text: CAMERA_BUTTON_TEXT, url: res.url }]]
+      inline_keyboard: [
+        [{ text: CAMERA_BUTTON_TEXT, url: res.url }],
+        ...((env && (env.DASHBOARD_URL || env.WEB_DASHBOARD_URL))
+          ? [[{ text: "Open Dashboard", url: env.DASHBOARD_URL || env.WEB_DASHBOARD_URL }]]
+          : [])
+      ]
     }
   });
 }
@@ -161,27 +189,42 @@ function formatOperatorName(user) {
   return "Operator";
 }
 
-function formatBalanceCard(user, infoCredits, camCredits) {
-  const name = formatOperatorName(user);
-  const infoState = infoCredits > 0 ? `${infoCredits} available` : "Empty";
-  const camState = camCredits > 0 ? `${camCredits} available` : "Empty";
+function formatBalanceCard(user, infoCredits, camCredits, dashboardUrl = "") {
+  const fullName = [user && user.first_name, user && user.last_name].filter(Boolean).join(" ").trim() || "Operator";
+  const username = user && user.username ? `@${user.username}` : "Not set";
+  const userId = user && user.id ? String(user.id) : "Unknown";
+  const infoVal = Number(infoCredits || 0);
+  const camVal = Number(camCredits || 0);
+  const totalVal = infoVal + camVal;
+  const status = totalVal > 0 ? "Active & Ready" : "Balance Depleted";
 
-  return [
-    "━━━━━━━━━━━━━━━━━━━━━━",
-    "ACCOUNT & CREDIT OVERVIEW",
-    "━━━━━━━━━━━━━━━━━━━━━━",
-    `Operator: ${name}`,
-    `Account Status: ${infoCredits > 0 || camCredits > 0 ? "Active" : "Needs Top-Up"}`,
+  const lines = [
+    "╔════════════════════════════════════╗",
+    "║        PREMIUM ACCOUNT STATEMENT        ║",
+    "╚════════════════════════════════════╝",
     "",
-    "Standard Info Credits",
-    `• Balance: ${infoState}`,
-    "• Usage: 1 credit per single-use link",
+    "Operator Identity",
+    `• Full Name : ${fullName}`,
+    `• Username  : ${username}`,
+    `• User ID   : ${userId}`,
+    `• Status    : ${status}`,
     "",
-    "Camera Check Credits",
-    `• Balance: ${camState}`,
-    "• Usage: 1 credit per single-use camera link",
-    "━━━━━━━━━━━━━━━━━━━━━━"
-  ].join("\n");
+    "Credit Allocation",
+    `• Check Info Credits  : ${infoVal} remaining (1 per single-use link)`,
+    `• Camera Info Credits : ${camVal} remaining (1 per single-use camera link)`,
+    `• Total Balance       : ${totalVal} credits`,
+    "",
+    "Access & Security",
+    "• Link Policy : Single-use (expires immediately after first report)",
+    "• Camera Pass : 24-hour verification window after scan",
+    "",
+    "════════════════════════════════════"
+  ];
+  if (dashboardUrl) {
+    lines.push(`Dashboard : ${dashboardUrl}`);
+  }
+  return lines.join("
+");
 }
 
 function formatNoCreditCard(user, kind, balance) {
