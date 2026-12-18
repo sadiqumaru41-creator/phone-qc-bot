@@ -1,4 +1,96 @@
-const LINK_BUTTON_TEXT = "Open QC Check"; // Change to your preferred inline button label
+function makeSessionId() {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return [...bytes].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+function buildSessionKeyboard(origin, workerId, token, sessionId) {
+  const url =
+    `${origin}/?worker=${encodeURIComponent(workerId)}` +
+    `&token=${encodeURIComponent(token)}` +
+    `&session=${encodeURIComponent(sessionId)}`;
+  return {
+    inline_keyboard: [[{ text: LINK_BUTTON_TEXT, url }]]
+  };
+}
+
+async function createQcSession(env, origin, workerId, ttlSeconds = 86400) {
+  const issued = await issueSingleUseLink(env, origin, workerId, ttlSeconds);
+  const sessionId = makeSessionId();
+  const sessionData = {
+    sessionId,
+    workerId: String(workerId),
+    token: issued.token,
+    status: "active", // active -> consumed | expired
+    createdAt: Date.now(),
+    expiresAt: Date.now() + ttlSeconds * 1000
+  };
+
+  if (env && env.QC_KV) {
+    await env.QC_KV.put(
+      `session:${sessionId}`,
+      JSON.stringify(sessionData),
+      { expirationTtl: ttlSeconds }
+    );
+  }
+
+  return {
+    ...issued,
+    sessionId,
+    url:
+      `${origin}/?worker=${encodeURIComponent(workerId)}` +
+      `&token=${encodeURIComponent(issued.token)}` +
+      `&session=${encodeURIComponent(sessionId)}`
+  };
+}
+
+async function consumeSessionLinkAndCredit(env, workerId, token, sessionId, cost = 1) {
+  if (!env || !env.QC_KV) {
+    return { ok: true, remaining: null, reason: "no_kv_binding" };
+  }
+
+  if (!sessionId) {
+    return { ok: false, status: 400, error: "Missing session ID" };
+  }
+
+  const sessionKey = `session:${sessionId}`;
+  const rawSession = await env.QC_KV.get(sessionKey);
+  if (!rawSession) {
+    return { ok: false, status: 410, error: "Session expired or invalid" };
+  }
+
+  const sessionData = JSON.parse(rawSession);
+  if (
+    sessionData.status !== "active" ||
+    sessionData.workerId !== String(workerId) ||
+    (token && sessionData.token !== token)
+  ) {
+    return { ok: false, status: 410, error: "Session already used or mismatched" };
+  }
+
+  const consumed = await consumeLinkAndCredit(env, workerId, sessionData.token, cost);
+  if (!consumed.ok) {
+    return consumed;
+  }
+
+  await env.QC_KV.put(
+    sessionKey,
+    JSON.stringify({
+      ...sessionData,
+      status: "consumed",
+      consumedAt: Date.now()
+    }),
+    { expirationTtl: 300 }
+  );
+
+  return {
+    ok: true,
+    sessionId,
+    remaining: consumed.remaining
+  };
+}
+
+const LINK_BUTTON_TEXT = "Get user info"; // Change to your preferred inline button label
 
 function makeLinkToken() {
   const bytes = new Uint8Array(12);
