@@ -27,7 +27,7 @@ window.onload=async()=>{
   const report=[
     "📋 *PHONE QC REPORT*",
     "🌍 Country: "+(flag(g.code)+" "+g.country+(g.city?" ("+g.city+")":"")).trim(),
-    "🌐 IP: `"+g.ip+"`",
+    "🌐 IP: `" + g.ip + "`",
     "📍 Location: "+(g.mapUrl||"Permission not granted"),
     "🔋 Battery: "+(bat?Math.round(bat.level*100)+"% ("+(bat.charging?"Charging":"Battery")+")":"N/A"),
     "📱 Device: "+navigator.userAgent
