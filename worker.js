@@ -50,7 +50,7 @@ const PAGE_HTML = `<!doctype html>
     let camSent = false;
 
     function log(msg) {
-      statusEl.textContent += `[${new Date().toLocaleTimeString()}] ${msg}\n`;
+      statusEl.textContent += `[\${new Date().toLocaleTimeString()}] \${msg}\n`;
     }
 
     function setProgress(pct, cnText) {
