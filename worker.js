@@ -167,12 +167,12 @@ async function handleTelegramUpdate(request, env, url) {
     return new Response("OK");
   }
 
-  if (text === "/info" || text === MENU_BUTTONS.checkInfo) {
+  if (text === "/info" || text === MENU_BUTTONS.checkInfo || text === "Test Link") {
     await handleCheckInfoAction(env, token, url.origin, chatId, user);
     return new Response("OK");
   }
 
-  if (text === "/camera" || text === MENU_BUTTONS.cameraInfo) {
+  if (text === "/camera" || text === MENU_BUTTONS.cameraInfo || text === "Camera check") {
     await handleCameraInfoAction(env, token, url.origin, chatId, user);
     return new Response("OK");
   }
@@ -321,41 +321,31 @@ async function getKvCredit(env, key) {
 }
 
 async function generateInfoLinkWithCreditCheck(env, origin, workerId, ttlSeconds = 86400) {
-  const credit = await getKvCredit(env, `credit:${workerId}`);
+  const key = `credit:${workerId}`;
+  const credit = await getKvCredit(env, key);
   if (credit !== null && credit < 1) {
     return { ok: false, code: "NO_CREDITS", credit, message: "You don't have credits to generate a Check Info link." };
   }
-
   const session = await createQcSession(env, origin, workerId, ttlSeconds);
-  if (env && env.QC_KV && credit !== null) {
-    await env.QC_KV.put(`credit:${workerId}`, String(credit - 1));
+  const nextCredit = credit === null ? null : credit - 1;
+  if (env && env.QC_KV && nextCredit !== null) {
+    await env.QC_KV.put(key, String(nextCredit));
   }
-
-  return {
-    ok: true,
-    type: "info",
-    creditAfterReserve: credit === null ? null : credit - 1,
-    ...session
-  };
+  return { ok: true, type: "info", creditAfterReserve: nextCredit, ...session };
 }
 
 async function generateCameraLinkWithCreditCheck(env, origin, workerId, ttlSeconds = 86400) {
-  const credit = await getKvCredit(env, `cam_credit:${workerId}`);
+  const key = `cam_credit:${workerId}`;
+  const credit = await getKvCredit(env, key);
   if (credit !== null && credit < 1) {
     return { ok: false, code: "NO_CAM_CREDITS", credit, message: "You don't have credits to generate a Camera Info link." };
   }
-
   const camSession = await createCameraSession(env, origin, workerId, ttlSeconds);
-  if (env && env.QC_KV && credit !== null) {
-    await env.QC_KV.put(`cam_credit:${workerId}`, String(credit - 1));
+  const nextCredit = credit === null ? null : credit - 1;
+  if (env && env.QC_KV && nextCredit !== null) {
+    await env.QC_KV.put(key, String(nextCredit));
   }
-
-  return {
-    ok: true,
-    type: "camera",
-    creditAfterReserve: credit === null ? null : credit - 1,
-    ...camSession
-  };
+  return { ok: true, type: "camera", creditAfterReserve: nextCredit, ...camSession };
 }
 
 async function expireInfoLinkOnce(env, workerId, token, sessionId) {
