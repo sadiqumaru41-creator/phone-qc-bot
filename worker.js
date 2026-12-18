@@ -223,8 +223,7 @@ function formatBalanceCard(user, infoCredits, camCredits, dashboardUrl = "") {
   if (dashboardUrl) {
     lines.push(`Dashboard : ${dashboardUrl}`);
   }
-  return lines.join("
-");
+  return lines.join("\n");
 }
 
 function formatNoCreditCard(user, kind, balance) {
