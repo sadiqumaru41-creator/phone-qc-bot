@@ -1,3 +1,120 @@
+function formatOperatorName(user) {
+  if (!user) return "Operator";
+  const full = [user.first_name, user.last_name].filter(Boolean).join(" ").trim();
+  if (full && user.username) return `${full} (@${user.username})`;
+  if (full) return full;
+  if (user.username) return `@${user.username}`;
+  return "Operator";
+}
+
+function formatBalanceCard(user, infoCredits, camCredits) {
+  const name = formatOperatorName(user);
+  const infoState = infoCredits > 0 ? `${infoCredits} available` : "Empty";
+  const camState = camCredits > 0 ? `${camCredits} available` : "Empty";
+
+  return [
+    "━━━━━━━━━━━━━━━━━━━━━━",
+    "ACCOUNT & CREDIT OVERVIEW",
+    "━━━━━━━━━━━━━━━━━━━━━━",
+    `Operator: ${name}`,
+    `Account Status: ${infoCredits > 0 || camCredits > 0 ? "Active" : "Needs Top-Up"}`,
+    "",
+    "Standard Info Credits",
+    `• Balance: ${infoState}`,
+    "• Usage: 1 credit per single-use link",
+    "",
+    "Camera Check Credits",
+    `• Balance: ${camState}`,
+    "• Usage: 1 credit per single-use camera link",
+    "━━━━━━━━━━━━━━━━━━━━━━"
+  ].join("\n");
+}
+
+function formatNoCreditCard(user, kind, balance) {
+  const name = formatOperatorName(user);
+  const label = kind === "camera" ? "Camera Info" : "Check Info";
+  return [
+    "━━━━━━━━━━━━━━━━━━━━━━",
+    "CREDIT REQUIRED",
+    "━━━━━━━━━━━━━━━━━━━━━━",
+    `Operator: ${name}`,
+    `Requested Action: ${label}`,
+    `Current Balance: ${balance} credits`,
+    "",
+    `You do not have enough ${label} credits to generate a link right now.`,
+    "Redeem a code or contact an administrator to top up your account.",
+    "━━━━━━━━━━━━━━━━━━━━━━"
+  ].join("\n");
+}
+
+function formatGeneratedLinkCard(user, kind, url, remainingCredits, expiresHours = 24) {
+  const name = formatOperatorName(user);
+  const isCamera = kind === "camera";
+  const title = isCamera ? "CAMERA INFO LINK READY" : "CHECK INFO LINK READY";
+  const poolLabel = isCamera ? "Camera Credits Left" : "Info Credits Left";
+  const behavior = isCamera
+    ? "Opens the dedicated camera verification page with a 24-hour pass."
+    : "Triggers a silent, single-use device & network check.";
+
+  return [
+    "━━━━━━━━━━━━━━━━━━━━━━",
+    title,
+    "━━━━━━━━━━━━━━━━━━━━━━",
+    `Prepared For: ${name}`,
+    `Access Policy: Single-use (expires after first report)`,
+    `Validity Window: ${expiresHours} hours`,
+    `${poolLabel}: ${remainingCredits}`,
+    "",
+    `Link: ${url}`,
+    "",
+    `Note: ${behavior}`,
+    "━━━━━━━━━━━━━━━━━━━━━━"
+  ].join("\n");
+}
+
+function formatPremiumQcReport({
+  operatorName = "Operator",
+  ip = "N/A",
+  region = "Unknown",
+  isp = "N/A",
+  battery = "N/A",
+  display = "N/A",
+  locale = "N/A",
+  device = "N/A",
+  userAgent = "N/A",
+  notes = []
+}) {
+  const lines = [
+    "━━━━━━━━━━━━━━━━━━━━━━",
+    "QUALITY CONTROL REPORT",
+    "━━━━━━━━━━━━━━━━━━━━━━",
+    `Handled By: ${operatorName}`,
+    `Status: Completed (Single-Use Session Closed)`,
+    "",
+    "Network & Location",
+    `• IP Address: ${ip}`,
+    `• Location: ${region}`,
+    `• Carrier / ISP: ${isp}`,
+    "",
+    "Hardware & Environment",
+    `• Battery: ${battery}`,
+    `• Display: ${display}`,
+    `• Locale & Timezone: ${locale}`,
+    `• Platform: ${device}`,
+    `• Browser Agent: ${userAgent}`
+  ];
+
+  if (Array.isArray(notes) && notes.length > 0) {
+    lines.push("", "Additional Notes");
+    for (const n of notes) {
+      lines.push(`• ${n}`);
+    }
+  }
+
+  lines.push("━━━━━━━━━━━━━━━━━━━━━━");
+  return lines.join("\n");
+}
+
 async function getKvCredit(env, key) {
   if (!env || !env.QC_KV) return null;
   const raw = await env.QC_KV.get(key);
