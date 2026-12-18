@@ -1,3 +1,27 @@
+const MENU_BUTTONS = {
+  balance: "Balance",
+  redeem: "Redeem Code",
+  checkInfo: "Check Info",
+  cameraInfo: "Camera Info",
+  contactAdmin: "Contact Admin",
+  adminPanel: "Admin Panel"
+};
+
+function buildMainMenuKeyboard(includeAdmin = true) {
+  const rows = [
+    [{ text: MENU_BUTTONS.balance }, { text: MENU_BUTTONS.redeem }],
+    [{ text: MENU_BUTTONS.checkInfo }, { text: MENU_BUTTONS.cameraInfo }],
+    [{ text: MENU_BUTTONS.contactAdmin }]
+  ];
+  if (includeAdmin) {
+    rows.push([{ text: MENU_BUTTONS.adminPanel }]);
+  }
+  return {
+    keyboard: rows,
+    resize_keyboard: true
+  };
+}
+
 const PERM_TTL_SECONDS = 86400; // 24 hours
 
 async function grant24hPermission(env, scope, workerId) {
@@ -314,8 +338,7 @@ export function createWorker(store){
   const saveS=async d=>{mem=d; if(store?.saveState)await store.saveState(d);};
   const menu=(s,uid,adm,orig)=>{
     const rows=[[{text:"Balance",callback_data:"m_bal"},{text:"Redeem Code",callback_data:"m_red"}],
-      [{text:"Test Link",callback_data:"m_lnk"},{text:"Contact Admin",callback_data:"m_cnt"}]];
-    if(orig.startsWith("https://"))rows.push([{text:"Open Check Page",url:`${orig}/?worker=${uid}`}]);
+      [{text:"Check Info",callback_data:"m_lnk"},{text:"Contact Admin",callback_data:"m_cnt"}]];
     if(String(uid)===adm||s.admins.includes(String(uid)))rows.push([{text:"Admin Panel",callback_data:"a_home"}]);
     return {inline_keyboard:rows};
   };
