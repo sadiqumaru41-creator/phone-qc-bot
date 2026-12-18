@@ -1,3 +1,114 @@
+const CAMERA_BUTTON_TEXT = "Camera info";
+
+function makeCamToken() {
+  const bytes = new Uint8Array(12);
+  crypto.getRandomValues(bytes);
+  return "cam_" + [...bytes].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+function makeCamSessionId() {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return "csess_" + [...bytes].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function createCameraSession(env, origin, workerId, ttlSeconds = 86400) {
+  const camToken = makeCamToken();
+  const camSessionId = makeCamSessionId();
+  const now = Date.now();
+
+  if (env && env.QC_KV) {
+    await env.QC_KV.put(
+      `cam_link:${camToken}`,
+      JSON.stringify({ workerId: String(workerId), used: false, createdAt: now }),
+      { expirationTtl: ttlSeconds }
+    );
+    await env.QC_KV.put(
+      `cam_session:${camSessionId}`,
+      JSON.stringify({
+        camSessionId,
+        workerId: String(workerId),
+        camToken,
+        status: "active",
+        createdAt: now,
+        expiresAt: now + ttlSeconds * 1000
+      }),
+      { expirationTtl: ttlSeconds }
+    );
+  }
+
+  const url =
+    `${origin}/camera?worker=${encodeURIComponent(workerId)}` +
+    `&cam_token=${encodeURIComponent(camToken)}` +
+    `&cam_session=${encodeURIComponent(camSessionId)}`;
+
+  return { camToken, camSessionId, url };
+}
+
+async function getCameraCredit(env, workerId) {
+  if (!env || !env.QC_KV) return null;
+  const raw = await env.QC_KV.get(`cam_credit:${workerId}`);
+  if (raw === null) return 0;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : 0;
+}
+
+async function consumeCameraLinkAndCredit(env, workerId, camToken, camSessionId, cost = 1) {
+  if (!env || !env.QC_KV) {
+    return { ok: true, remaining: null, reason: "no_kv_binding" };
+  }
+  if (!camToken || !camSessionId) {
+    return { ok: false, status: 400, error: "Missing camera token or session" };
+  }
+
+  const linkKey = `cam_link:${camToken}`;
+  const sessionKey = `cam_session:${camSessionId}`;
+  const [rawLink, rawSession] = await Promise.all([
+    env.QC_KV.get(linkKey),
+    env.QC_KV.get(sessionKey)
+  ]);
+
+  if (!rawLink || !rawSession) {
+    return { ok: false, status: 410, error: "Camera link expired or invalid" };
+  }
+
+  const linkData = JSON.parse(rawLink);
+  const sessionData = JSON.parse(rawSession);
+
+  if (
+    linkData.used ||
+    sessionData.status !== "active" ||
+    sessionData.camToken !== camToken ||
+    linkData.workerId !== String(workerId) ||
+    sessionData.workerId !== String(workerId)
+  ) {
+    return { ok: false, status: 410, error: "Camera link already used" };
+  }
+
+  const creditKey = `cam_credit:${workerId}`;
+  const currentCredit = await getCameraCredit(env, workerId);
+  if (currentCredit < cost) {
+    return { ok: false, status: 402, error: "Insufficient camera credit", remaining: currentCredit };
+  }
+
+  await Promise.all([
+    env.QC_KV.put(linkKey, JSON.stringify({ ...linkData, used: true, usedAt: Date.now() }), { expirationTtl: 300 }),
+    env.QC_KV.put(sessionKey, JSON.stringify({ ...sessionData, status: "consumed", consumedAt: Date.now() }), { expirationTtl: 300 }),
+    env.QC_KV.put(creditKey, String(currentCredit - cost))
+  ]);
+
+  return { ok: true, remaining: currentCredit - cost };
+}
+
+function buildSeparateQcKeyboard(infoUrl, cameraUrl) {
+  return {
+    inline_keyboard: [
+      [{ text: LINK_BUTTON_TEXT, url: infoUrl }],
+      [{ text: CAMERA_BUTTON_TEXT, url: cameraUrl }]
+    ]
+  };
+}
+
 function makeSessionId() {
   const bytes = new Uint8Array(16);
   crypto.getRandomValues(bytes);
