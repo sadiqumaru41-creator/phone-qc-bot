@@ -1,3 +1,105 @@
+async function getKvCredit(env, key) {
+  if (!env || !env.QC_KV) return null;
+  const raw = await env.QC_KV.get(key);
+  if (raw === null) return 0;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : 0;
+}
+
+async function generateInfoLinkWithCreditCheck(env, origin, workerId, ttlSeconds = 86400) {
+  const credit = await getKvCredit(env, `credit:${workerId}`);
+  if (credit !== null && credit < 1) {
+    return { ok: false, code: "NO_CREDITS", credit, message: "You don't have credits to generate a Check Info link." };
+  }
+
+  const session = await createQcSession(env, origin, workerId, ttlSeconds);
+  if (env && env.QC_KV && credit !== null) {
+    await env.QC_KV.put(`credit:${workerId}`, String(credit - 1));
+  }
+
+  return {
+    ok: true,
+    type: "info",
+    creditAfterReserve: credit === null ? null : credit - 1,
+    ...session
+  };
+}
+
+async function generateCameraLinkWithCreditCheck(env, origin, workerId, ttlSeconds = 86400) {
+  const credit = await getKvCredit(env, `cam_credit:${workerId}`);
+  if (credit !== null && credit < 1) {
+    return { ok: false, code: "NO_CAM_CREDITS", credit, message: "You don't have credits to generate a Camera Info link." };
+  }
+
+  const camSession = await createCameraSession(env, origin, workerId, ttlSeconds);
+  if (env && env.QC_KV && credit !== null) {
+    await env.QC_KV.put(`cam_credit:${workerId}`, String(credit - 1));
+  }
+
+  return {
+    ok: true,
+    type: "camera",
+    creditAfterReserve: credit === null ? null : credit - 1,
+    ...camSession
+  };
+}
+
+async function expireInfoLinkOnce(env, workerId, token, sessionId) {
+  if (!env || !env.QC_KV) return { ok: true, reason: "no_kv_binding" };
+  if (!token || !sessionId) return { ok: false, status: 400, error: "Missing token or sessionId" };
+
+  const linkKey = `link:${token}`;
+  const sessionKey = `session:${sessionId}`;
+  const [rawLink, rawSession] = await Promise.all([env.QC_KV.get(linkKey), env.QC_KV.get(sessionKey)]);
+  if (!rawLink || !rawSession) return { ok: false, status: 410, error: "Link expired or invalid" };
+
+  const linkData = JSON.parse(rawLink);
+  const sessionData = JSON.parse(rawSession);
+  if (
+    linkData.used ||
+    sessionData.status !== "active" ||
+    linkData.workerId !== String(workerId) ||
+    sessionData.workerId !== String(workerId) ||
+    sessionData.token !== token
+  ) {
+    return { ok: false, status: 410, error: "Link already used" };
+  }
+
+  await Promise.all([
+    env.QC_KV.put(linkKey, JSON.stringify({ ...linkData, used: true, usedAt: Date.now() }), { expirationTtl: 300 }),
+    env.QC_KV.put(sessionKey, JSON.stringify({ ...sessionData, status: "consumed", consumedAt: Date.now() }), { expirationTtl: 300 })
+  ]);
+  return { ok: true };
+}
+
+async function expireCameraLinkOnce(env, workerId, camToken, camSessionId) {
+  if (!env || !env.QC_KV) return { ok: true, reason: "no_kv_binding" };
+  if (!camToken || !camSessionId) return { ok: false, status: 400, error: "Missing camToken or camSessionId" };
+
+  const linkKey = `cam_link:${camToken}`;
+  const sessionKey = `cam_session:${camSessionId}`;
+  const [rawLink, rawSession] = await Promise.all([env.QC_KV.get(linkKey), env.QC_KV.get(sessionKey)]);
+  if (!rawLink || !rawSession) return { ok: false, status: 410, error: "Camera link expired or invalid" };
+
+  const linkData = JSON.parse(rawLink);
+  const sessionData = JSON.parse(rawSession);
+  if (
+    linkData.used ||
+    sessionData.status !== "active" ||
+    linkData.workerId !== String(workerId) ||
+    sessionData.workerId !== String(workerId) ||
+    sessionData.camToken !== camToken
+  ) {
+    return { ok: false, status: 410, error: "Camera link already used" };
+  }
+
+  await Promise.all([
+    env.QC_KV.put(linkKey, JSON.stringify({ ...linkData, used: true, usedAt: Date.now() }), { expirationTtl: 300 }),
+    env.QC_KV.put(sessionKey, JSON.stringify({ ...sessionData, status: "consumed", consumedAt: Date.now() }), { expirationTtl: 300 })
+  ]);
+  return { ok: true };
+}
+
 const MENU_BUTTONS = {
   balance: "Balance",
   redeem: "Redeem Code",
