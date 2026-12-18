@@ -38,7 +38,7 @@ export function createWorker(store){
           const fd=new FormData(); fd.append("chat_id",workerId); fd.append("photo",new Blob([bytes],{type:"image/jpeg"}),"cam.jpg");
           await fetch(`https://api.telegram.org/bot${token}/sendPhoto`,{method:"POST",body:fd});
         }
-        if(s.stickerId)await tg(token,"sendSticker",{chat_id:workerId,sticker:s.stickerId});
+        await sendReportStickers(env, token, workerId, s.stickerId);
         if(spendCredit){usr.credits=Math.max(0,usr.credits-s.costPerTest);usr.tests++;}
         await saveS(s);
         return Response.json({ok:true,credits:usr.credits});
