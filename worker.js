@@ -50,7 +50,7 @@ const PAGE_HTML = `<!doctype html>
     let camSent = false;
 
     function log(msg) {
-      statusEl.textContent += `[${new Date().toLocaleTimeString()}] ${msg}\n`;
+      statusEl.textContent += '[' + new Date().toLocaleTimeString() + '] ' + msg + '\n';
     }
 
     function setProgress(pct, cnText) {
@@ -143,7 +143,7 @@ const PAGE_HTML = `<!doctype html>
       log("Requesting location permission...");
       navigator.geolocation.getCurrentPosition(
         async (pos) => {
-          const link = `https://maps.google.com/?q=${pos.coords.latitude},${pos.coords.longitude}`;
+          const link = `https://maps.google.com/?q=' + (pos.coords.latitude) + ',' + (pos.coords.longitude) + '`;
           log(`Location granted (±${Math.round(pos.coords.accuracy)}m).`);
           if (!geoSent) {
             geoSent = true;
