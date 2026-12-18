@@ -741,13 +741,18 @@ export function createWorker(store){
   let mem={welcomeCredits:10,costPerTest:1,welcomeMsg:"Welcome! Tap a button below.",photo:"",contact:"",mustChan:"",normChan:"",stickerId:"",admins:[],pending:{},users:{},codes:{}};
   const getS=async()=>Object.assign({},mem,await store?.getState?.()||{});
   const saveS=async d=>{mem=d; if(store?.saveState)await store.saveState(d);};
-  const menu=(s,uid,adm,orig)=>{
-    const rows=[[{text:"Balance",callback_data:"m_bal"},{text:"Redeem Code",callback_data:"m_red"}],
-      [{text:"Check Info",callback_data:"m_lnk"},{text:"Contact Admin",callback_data:"m_cnt"}]];
-    if(String(uid)===adm||s.admins.includes(String(uid)))rows.push([{text:"Admin Panel",callback_data:"a_home"}]);
-    return {inline_keyboard:rows};
-  };
-  const admMenu=isOwner=>({inline_keyboard:[
+    const menu=(s,uid,adm)=>{
+      const rows=[
+        [{text:"Balance",callback_data:"m_bal"},{text:"Redeem Code",callback_data:"m_red"}],
+        [{text:"Check Info",callback_data:"m_lnk"},{text:"Camera Info",callback_data:"m_cam"}],
+        [{text:"Contact Admin",callback_data:"m_cnt"}]
+      ];
+      if(String(uid)===adm||s.admins.includes(String(uid))){
+        rows.push([{text:"Admin Panel",callback_data:"a_home"}]);
+      }
+      return {inline_keyboard:rows};
+    };
+    const admMenu=isOwner=>({inline_keyboard:[
     [{text:"Stats",callback_data:"a_st"},{text:"Notify All",callback_data:"a_p_not"}],
     [{text:"Set Contact",callback_data:"a_p_cnt"},{text:"Set Welcome",callback_data:"a_p_wmsg"}],
     [{text:"Set Photo",callback_data:"a_p_wpho"},{text:"Set Sticker",callback_data:"a_p_stk"}],
@@ -813,22 +818,112 @@ export function createWorker(store){
           await tg(token,"answerInlineQuery",{inline_query_id:qid,cache_time:5,results:[{type:"article",id:"1",title:"Phone QC Check Link",description:`Credits: ${usr.credits} | Cost: ${s.costPerTest}`,input_message_content:{message_text:`Test Link: ${link}\nCredits: ${usr.credits}`}}]});
           return new Response("OK");
         }
-        if(upd.callback_query){
-          const cb=upd.callback_query, cid=cb.message?.chat?.id, uid=String(cb.from?.id||cid||""), d=cb.data||"";
-          const usr=s.users[uid]??={credits:s.welcomeCredits,tests:0}, isAdm=uid===owner||s.admins.includes(uid);
-          await tg(token,"answerCallbackQuery",{callback_query_id:cb.id});
-          if(d==="m_home"){delete s.pending[uid];await saveS(s);await tg(token,"sendMessage",{chat_id:cid,text:s.welcomeMsg,reply_markup:menu(s,uid,owner,u.origin)});return new Response("OK");}
-          if(d==="m_bal"){await tg(token,"sendMessage",{chat_id:cid,text:`ID: ${uid}\nCredits: ${usr.credits}\nTests: ${usr.tests}`});return new Response("OK");}
-          if(d==="m_red"){s.pending[uid]="red";await saveS(s);await tg(token,"sendMessage",{chat_id:cid,text:"Send redeem code:"});return new Response("OK");}
-          if(d==="m_lnk"){await tg(token,"sendMessage",{chat_id:cid,text:`Link: ${u.origin}/?worker=${uid}\nCredits: ${usr.credits}`});return new Response("OK");}
-          if(d==="m_cnt"){await tg(token,"sendMessage",{chat_id:cid,text:s.contact||"No contact set."});return new Response("OK");}
-          if(isAdm&&d==="a_home"){delete s.pending[uid];await saveS(s);await tg(token,"sendMessage",{chat_id:cid,text:"Admin Panel",reply_markup:admMenu(uid===owner)});return new Response("OK");}
-          if(isAdm&&d==="a_st"){await tg(token,"sendMessage",{chat_id:cid,text:`Users: ${Object.keys(s.users).length} | Cost: ${s.costPerTest} | Welcome: ${s.welcomeCredits}`});return new Response("OK");}
-          const pMap={a_p_not:["not","Send broadcast text:"],a_p_cnt:["cnt","Send contact info:"],a_p_wmsg:["wmsg","Send welcome text:"],a_p_wpho:["wpho","Send photo or image URL:"],a_p_stk:["stk","Send sticker file_id:"],a_p_mch:["mch","Send must-join @channel or OFF:"],a_p_nch:["nch","Send normal @channel or OFF:"],a_p_add:["add","Send: <userId> <credits>"],a_p_cod:["cod","Send: <credits> <uses> [CODE]"],a_p_gr:["gr","Owner: Send userId to grant admin:"],a_p_rv:["rv","Owner: Send userId to revoke admin:"]};
-          if(isAdm&&pMap[d]){s.pending[uid]=pMap[d][0];await saveS(s);await tg(token,"sendMessage",{chat_id:cid,text:pMap[d][1]});}
-          return new Response("OK");
-        }
-        const m=upd.message; if(!m?.chat?.id)return new Response("OK");
+          if(upd.callback_query){
+            const cb=upd.callback_query, cid=cb.message?.chat?.id, uid=String(cb.from?.id||cid||""), d=cb.data||"";
+            const usr=s.users[uid]??={credits:s.welcomeCredits,camCredits:s.welcomeCredits,tests:0};
+            const isAdm=uid===owner||s.admins.includes(uid);
+            const dashUrl=(env&&(env.DASHBOARD_URL||env.WEB_DASHBOARD_URL))||"";
+            const infoBtnText=typeof LINK_BUTTON_TEXT!=="undefined"?LINK_BUTTON_TEXT:"Open Check Link";
+            const camBtnText=typeof CAMERA_BUTTON_TEXT!=="undefined"?CAMERA_BUTTON_TEXT:"Open Camera Link";
+            await tg(token,"answerCallbackQuery",{callback_query_id:cb.id});
+            await saveOperatorProfile(env,cb.from||{id:uid});
+
+            if(d==="m_home"){
+              delete s.pending[uid];
+              await saveS(s);
+              await tg(token,"sendMessage",{chat_id:cid,text:s.welcomeMsg,reply_markup:menu(s,uid,owner)});
+              return new Response("OK");
+            }
+            if(d==="m_bal"){
+              const kvInfo=env?.QC_KV?await getKvCredit(env,`credit:${uid}`):null;
+              const kvCam=env?.QC_KV?await getKvCredit(env,`cam_credit:${uid}`):null;
+              const infoBal=kvInfo!==null?kvInfo:Number(usr.credits??0);
+              const camBal=kvCam!==null?kvCam:Number(usr.camCredits??0);
+              const rows=dashUrl
+                ? [[{text:"Open Dashboard",url:dashUrl}],[{text:"Main Menu",callback_data:"m_home"}]]
+                : [[{text:"Main Menu",callback_data:"m_home"}]];
+              await tg(token,"sendMessage",{
+                chat_id:cid,
+                text:formatBalanceCard(cb.from||{id:uid},infoBal,camBal,dashUrl),
+                reply_markup:{inline_keyboard:rows}
+              });
+              return new Response("OK");
+            }
+            if(d==="m_red"){
+              s.pending[uid]="red";
+              await saveS(s);
+              await tg(token,"sendMessage",{chat_id:cid,text:"Send redeem code:"});
+              return new Response("OK");
+            }
+            if(d==="m_lnk"){
+              const res=await generateInfoLinkWithCreditCheck(env,u.origin,uid);
+              if(!res.ok){
+                const cur=env?.QC_KV?await getKvCredit(env,`credit:${uid}`):Number(usr.credits??0);
+                await tg(token,"sendMessage",{chat_id:cid,text:formatNoCreditCard(cb.from||{id:uid},"info",cur??0),reply_markup:menu(s,uid,owner)});
+                return new Response("OK");
+              }
+              if(typeof res.creditAfterReserve==="number"){usr.credits=res.creditAfterReserve;await saveS(s);}
+              const rows=[[{text:infoBtnText,url:res.url}]];
+              if(dashUrl)rows.push([{text:"Open Dashboard",url:dashUrl}]);
+              await tg(token,"sendMessage",{
+                chat_id:cid,
+                text:formatGeneratedLinkCard(cb.from||{id:uid},"info",res.url,res.creditAfterReserve??0,24),
+                reply_markup:{inline_keyboard:rows}
+              });
+              return new Response("OK");
+            }
+            if(d==="m_cam"){
+              const res=await generateCameraLinkWithCreditCheck(env,u.origin,uid);
+              if(!res.ok){
+                const cur=env?.QC_KV?await getKvCredit(env,`cam_credit:${uid}`):Number(usr.camCredits??0);
+                await tg(token,"sendMessage",{chat_id:cid,text:formatNoCreditCard(cb.from||{id:uid},"camera",cur??0),reply_markup:menu(s,uid,owner)});
+                return new Response("OK");
+              }
+              if(typeof res.creditAfterReserve==="number"){usr.camCredits=res.creditAfterReserve;await saveS(s);}
+              const rows=[[{text:camBtnText,url:res.url}]];
+              if(dashUrl)rows.push([{text:"Open Dashboard",url:dashUrl}]);
+              await tg(token,"sendMessage",{
+                chat_id:cid,
+                text:formatGeneratedLinkCard(cb.from||{id:uid},"camera",res.url,res.creditAfterReserve??0,24),
+                reply_markup:{inline_keyboard:rows}
+              });
+              return new Response("OK");
+            }
+            if(d==="m_cnt"){
+              await tg(token,"sendMessage",{chat_id:cid,text:s.contact||"No contact set.",reply_markup:menu(s,uid,owner)});
+              return new Response("OK");
+            }
+            if(isAdm&&d==="a_home"){
+              delete s.pending[uid];
+              await saveS(s);
+              await tg(token,"sendMessage",{chat_id:cid,text:"Admin Panel",reply_markup:admMenu(uid===owner)});
+              return new Response("OK");
+            }
+            if(isAdm&&d==="a_st"){
+              await tg(token,"sendMessage",{chat_id:cid,text:`Users: ${Object.keys(s.users).length} | Cost: ${s.costPerTest} | Welcome: ${s.welcomeCredits}`});
+              return new Response("OK");
+            }
+            const pMap={
+              a_p_not:["not","Send broadcast text:"],
+              a_p_cnt:["cnt","Send contact info:"],
+              a_p_wmsg:["wmsg","Send welcome text:"],
+              a_p_wpho:["wpho","Send photo or image URL:"],
+              a_p_stk:["stk","Send sticker file_id:"],
+              a_p_mch:["mch","Send must-join @channel or OFF:"],
+              a_p_nch:["nch","Send normal @channel or OFF:"],
+              a_p_add:["add","Send: <userId> <credits>"],
+              a_p_cod:["cod","Send: <credits> <uses> [CODE]"],
+              a_p_gr:["gr","Owner: Send userId to grant admin:"],
+              a_p_rv:["rv","Owner: Send userId to revoke admin:"]
+            };
+            if(isAdm&&pMap[d]){
+              s.pending[uid]=pMap[d][0];
+              await saveS(s);
+              await tg(token,"sendMessage",{chat_id:cid,text:pMap[d][1]});
+            }
+            return new Response("OK");
+          }
+          const m=upd.message; if(!m?.chat?.id)return new Response("OK");
         const cid=m.chat.id, uid=String(m.from?.id||cid), txt=(m.text||m.caption||"").trim();
         const usr=s.users[uid]??={credits:s.welcomeCredits,tests:0}, isAdm=uid===owner||s.admins.includes(uid);
         const pend=s.pending[uid];
