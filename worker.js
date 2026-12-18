@@ -1,3 +1,29 @@
+const PERM_TTL_SECONDS = 86400; // 24 hours
+
+async function grant24hPermission(env, scope, workerId) {
+  const expiresAt = Date.now() + PERM_TTL_SECONDS * 1000;
+  if (env && env.QC_KV) {
+    await env.QC_KV.put(
+      `perm24h:${scope}:${workerId}`,
+      JSON.stringify({ workerId: String(workerId), scope, grantedAt: Date.now(), expiresAt }),
+      { expirationTtl: PERM_TTL_SECONDS }
+    );
+  }
+  return { ok: true, expiresAt };
+}
+
+async function has24hPermission(env, scope, workerId) {
+  if (!env || !env.QC_KV) return false;
+  const raw = await env.QC_KV.get(`perm24h:${scope}:${workerId}`);
+  if (!raw) return false;
+  try {
+    const data = JSON.parse(raw);
+    return Number(data.expiresAt) > Date.now();
+  } catch (_) {
+    return false;
+  }
+}
+
 const CAMERA_BUTTON_TEXT = "Camera info";
 
 function makeCamToken() {
