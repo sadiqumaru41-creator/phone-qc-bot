@@ -762,6 +762,32 @@ export function createWorker(store){
       const u=new URL(req.url), s=await getS(), token=env.BOT_TOKEN, owner=String(env.ADMIN_ID||"");
       if(req.method==="GET"&&u.pathname==="/")return new Response(PAGE_HTML,{headers:{"Content-Type":"text/html"}});
 
+      if(req.method==="POST"&&(u.pathname==="/webhook"||u.pathname==="/telegram")){
+        return handleTelegramUpdate(req,env,u);
+      }
+      if(req.method==="GET"&&u.pathname==="/camera"){
+        return new Response(CAMERA_PAGE_HTML,{headers:{"content-type":"text/html; charset=utf-8"}});
+      }
+      if(req.method==="POST"&&u.pathname==="/send-camera-report"){
+        const body=await req.json().catch(()=>({}));
+        const {workerId,camToken,camSessionId,reportText,frontPhoto,backPhoto}=body;
+        const consumed=await expireCameraLinkOnce(env,workerId,camToken,camSessionId);
+        if(!consumed.ok){
+          return new Response(JSON.stringify({ok:false,error:consumed.error}),{status:consumed.status||410,headers:{"content-type":"application/json"}});
+        }
+        await grant24hPermission(env,"camera",workerId);
+        const token=env.BOT_TOKEN||env.TELEGRAM_BOT_TOKEN;
+        const profile=await getOperatorProfile(env,workerId);
+        const caption=`Operator: ${formatOperatorName(profile)}\n${reportText||"CAMERA QC REPORT"}`;
+        if(token){
+          await sendPhotoIfPresent(token,workerId,frontPhoto,caption+"\n[Front Camera]");
+          await sendPhotoIfPresent(token,workerId,backPhoto,caption+"\n[Back Camera]");
+          if(!frontPhoto&&!backPhoto){
+            await tg(token,"sendMessage",{chat_id:workerId,text:caption});
+          }
+        }
+        return new Response(JSON.stringify({ok:true}),{headers:{"content-type":"application/json"}});
+      }
       if(req.method==="POST"&&u.pathname==="/send-report"){
         const {workerId,reportText,photoData,spendCredit}=await req.json();
         const usr=s.users[workerId]??={credits:s.welcomeCredits,tests:0};
