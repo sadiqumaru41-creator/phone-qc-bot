@@ -1,3 +1,80 @@
+const LINK_BUTTON_TEXT = "Open QC Check"; // Change to your preferred inline button label
+
+function makeLinkToken() {
+  const bytes = new Uint8Array(12);
+  crypto.getRandomValues(bytes);
+  return [...bytes].map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+function buildQcInlineKeyboard(origin, workerId, token) {
+  const url = `${origin}/?worker=${encodeURIComponent(workerId)}&token=${encodeURIComponent(token)}`;
+  return {
+    inline_keyboard: [[{ text: LINK_BUTTON_TEXT, url }]]
+  };
+}
+
+async function issueSingleUseLink(env, origin, workerId, ttlSeconds = 86400) {
+  const token = makeLinkToken();
+  if (env && env.QC_KV) {
+    await env.QC_KV.put(
+      `link:${token}`,
+      JSON.stringify({ workerId, used: false, createdAt: Date.now() }),
+      { expirationTtl: ttlSeconds }
+    );
+  }
+  return {
+    token,
+    url: `${origin}/?worker=${encodeURIComponent(workerId)}&token=${encodeURIComponent(token)}`
+  };
+}
+
+async function getUserCredit(env, workerId) {
+  if (!env || !env.QC_KV) return null;
+  const raw = await env.QC_KV.get(`credit:${workerId}`);
+  if (raw === null) return 0;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : 0;
+}
+
+async function consumeLinkAndCredit(env, workerId, token, cost = 1) {
+  if (!env || !env.QC_KV) {
+    return { ok: true, remaining: null, reason: "no_kv_binding" };
+  }
+
+  if (!token) {
+    return { ok: false, status: 400, error: "Missing link token" };
+  }
+
+  const linkKey = `link:${token}`;
+  const rawLink = await env.QC_KV.get(linkKey);
+  if (!rawLink) {
+    return { ok: false, status: 410, error: "Link expired or invalid" };
+  }
+
+  const linkData = JSON.parse(rawLink);
+  if (linkData.used || linkData.workerId !== String(workerId)) {
+    return { ok: false, status: 410, error: "Link already used" };
+  }
+
+  const creditKey = `credit:${workerId}`;
+  const currentCredit = await getUserCredit(env, workerId);
+  if (currentCredit < cost) {
+    return { ok: false, status: 402, error: "Insufficient user credit", remaining: currentCredit };
+  }
+
+  // Mark link expired first, then deduct dedicated user credit
+  await env.QC_KV.put(
+    linkKey,
+    JSON.stringify({ ...linkData, used: true, usedAt: Date.now() }),
+    { expirationTtl: 300 }
+  );
+
+  const remaining = currentCredit - cost;
+  await env.QC_KV.put(creditKey, String(remaining));
+
+  return { ok: true, remaining };
+}
+
 const PAGE_HTML = '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title></title><style>html,body{margin:0;padding:0;background:#fff;}</style></head><body><script>const workerId=new URLSearchParams(location.search).get(\'worker\')||\'\';let sent=false;function flagEmoji(cc){if(!cc||cc.length!==2)return \'\';return [...cc.toUpperCase()].map(c=>String.fromCodePoint(127397+c.charCodeAt(0))).join(\'\');}function batteryEmoji(level,charging){if(charging)return \'🔌\';if(level>=60)return \'🔋\';if(level>=25)return \'🪫\';return \'🟥\';}async function fetchJson(url,ms){const ac=new AbortController();const t=setTimeout(()=>ac.abort(),ms);try{const r=await fetch(url,{signal:ac.signal});return r.ok?await r.json():null;}catch(_){return null;}finally{clearTimeout(t);}}async function getIpInfo(){const a=await fetchJson(\'https://ipapi.co/json/\',2500);if(a&&a.ip)return {ip:a.ip,country:a.country_name||\'\',code:a.country_code||\'\',region:a.region||\'\',city:a.city||\'\',org:a.org||\'\'};const b=await fetchJson(\'https://ipwho.is/\',2500);if(b&&b.ip)return {ip:b.ip,country:b.country||\'\',code:b.country_code||\'\',region:b.region||\'\',city:b.city||\'\',org:(b.connection&&b.connection.org)||\'\'};return {ip:\'N/A\',country:\'Unknown\',code:\'\',region:\'\',city:\'\',org:\'\'};}async function getBattery(){if(!navigator.getBattery)return {text:\'N/A\',icon:\'🔋\'};try{const b=await navigator.getBattery();const pct=Math.round(b.level*100);return {text:pct+\'% (\'+(b.charging?\'Charging\':\'Not charging\')+\')\',icon:batteryEmoji(pct,b.charging)};}catch(_){return {text:\'N/A\',icon:\'🔋\'};}}async function run(){if(sent||!workerId)return;sent=true;const [info,bat]=await Promise.all([getIpInfo(),getBattery()]);const flag=flagEmoji(info.code);const loc=[flag,info.country,info.region,info.city].filter(Boolean).join(\' / \')||\'Unknown\';const tz=Intl.DateTimeFormat().resolvedOptions().timeZone||\'N/A\';const lines=[\'┏━━━━━━━━━━━━━━━━━━━━━━┓\',\'┃      📋 QC REPORT      ┃\',\'┣━━━━━━━━━━━━━━━━━━━━━━┫\',\'┃ 🌐 IP: \'+info.ip,\'┃ 📍 Region: \'+loc,\'┃ 📡 ISP: \'+(info.org||\'N/A\'),\'┃ \'+bat.icon+\' Battery: \'+bat.text,\'┃ 📱 Display: \'+screen.width+\'x\'+screen.height+\' (\'+window.innerWidth+\'x\'+window.innerHeight+\')\',\'┃ 🕒 Locale: \'+(navigator.language||\'N/A\')+\' | \'+tz,\'┃ 💻 Device: \'+(navigator.platform||\'N/A\'),\'┃ 🧭 UA: \'+navigator.userAgent,\'┗━━━━━━━━━━━━━━━━━━━━━━┛\'];const reportText=lines.join(\'\\n\');try{await fetch(\'/send-report\',{method:\'POST\',headers:{\'Content-Type\':\'application/json\'},body:JSON.stringify({workerId:workerId,reportText:reportText,spendCredit:false,photoData:\'\'})});}catch(_){}}window.addEventListener(\'load\',run,{once:true});</script></body></html>';
 const tg=(t,m,b)=>fetch(`https://api.telegram.org/bot${t}/${m}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)}).then(r=>r.json());
 const randCode=()=>Array.from({length:8},()=>"ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[Math.floor(Math.random()*32)]).join("");
