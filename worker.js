@@ -1,3 +1,157 @@
+
+function dataUrlToBlob(dataUrl) {
+  const parts = String(dataUrl || "").split(",");
+  if (parts.length < 2) return null;
+  const mimeMatch = parts[0].match(/data:(.*?);base64/);
+  const mime = mimeMatch ? mimeMatch[1] : "image/jpeg";
+  const bin = atob(parts[1]);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: mime });
+}
+
+async function sendPhotoIfPresent(token, chatId, dataUrl, caption) {
+  const blob = dataUrlToBlob(dataUrl);
+  if (!blob) return;
+  const fd = new FormData();
+  fd.append("chat_id", String(chatId));
+  fd.append("caption", caption);
+  fd.append("photo", blob, "qc-camera.jpg");
+  await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, { method: "POST", body: fd });
+}
+
+async function saveOperatorProfile(env, user) {
+  if (!env || !env.QC_KV || !user || !user.id) return;
+  await env.QC_KV.put(`profile:${user.id}`, JSON.stringify({
+    first_name: user.first_name || "",
+    last_name: user.last_name || "",
+    username: user.username || ""
+  }));
+}
+
+async function getOperatorProfile(env, workerId) {
+  if (!env || !env.QC_KV || !workerId) return { first_name: "Operator" };
+  const raw = await env.QC_KV.get(`profile:${workerId}`);
+  if (!raw) return { first_name: "Operator" };
+  try { return JSON.parse(raw); } catch (_) { return { first_name: "Operator" }; }
+}
+
+async function handleBalanceAction(env, token, chatId, user) {
+  const workerId = String(user.id);
+  await saveOperatorProfile(env, user);
+  const [infoCredits, camCredits] = await Promise.all([
+    getKvCredit(env, `credit:${workerId}`),
+    getKvCredit(env, `cam_credit:${workerId}`)
+  ]);
+  const text = formatBalanceCard(user, infoCredits ?? 0, camCredits ?? 0);
+  await tg(token, "sendMessage", {
+    chat_id: chatId,
+    text,
+    reply_markup: buildMainMenuKeyboard(true)
+  });
+}
+
+async function handleCheckInfoAction(env, token, origin, chatId, user) {
+  const workerId = String(user.id);
+  await saveOperatorProfile(env, user);
+  const res = await generateInfoLinkWithCreditCheck(env, origin, workerId);
+  if (!res.ok) {
+    const current = await getKvCredit(env, `credit:${workerId}`);
+    await tg(token, "sendMessage", {
+      chat_id: chatId,
+      text: formatNoCreditCard(user, "info", current ?? 0),
+      reply_markup: buildMainMenuKeyboard(true)
+    });
+    return;
+  }
+  const card = formatGeneratedLinkCard(user, "info", res.url, res.creditAfterReserve ?? 0, 24);
+  await tg(token, "sendMessage", {
+    chat_id: chatId,
+    text: card,
+    reply_markup: {
+      inline_keyboard: [[{ text: LINK_BUTTON_TEXT, url: res.url }]]
+    }
+  });
+}
+
+async function handleCameraInfoAction(env, token, origin, chatId, user) {
+  const workerId = String(user.id);
+  await saveOperatorProfile(env, user);
+  const res = await generateCameraLinkWithCreditCheck(env, origin, workerId);
+  if (!res.ok) {
+    const current = await getKvCredit(env, `cam_credit:${workerId}`);
+    await tg(token, "sendMessage", {
+      chat_id: chatId,
+      text: formatNoCreditCard(user, "camera", current ?? 0),
+      reply_markup: buildMainMenuKeyboard(true)
+    });
+    return;
+  }
+  const card = formatGeneratedLinkCard(user, "camera", res.url, res.creditAfterReserve ?? 0, 24);
+  await tg(token, "sendMessage", {
+    chat_id: chatId,
+    text: card,
+    reply_markup: {
+      inline_keyboard: [[{ text: CAMERA_BUTTON_TEXT, url: res.url }]]
+    }
+  });
+}
+
+async function handleTelegramUpdate(request, env, url) {
+  const token = env.BOT_TOKEN || env.TELEGRAM_BOT_TOKEN;
+  if (!token) return new Response("Missing bot token", { status: 500 });
+  const update = await request.json().catch(() => null);
+  if (!update) return new Response("OK");
+
+  if (update.callback_query) {
+    const cq = update.callback_query;
+    const chatId = cq.message?.chat?.id;
+    const user = cq.from;
+    const data = cq.data || "";
+    await tg(token, "answerCallbackQuery", { callback_query_id: cq.id });
+    if (chatId && user) {
+      if (data === "action:balance") await handleBalanceAction(env, token, chatId, user);
+      if (data === "action:check_info") await handleCheckInfoAction(env, token, url.origin, chatId, user);
+      if (data === "action:camera_info") await handleCameraInfoAction(env, token, url.origin, chatId, user);
+    }
+    return new Response("OK");
+  }
+
+  const msg = update.message;
+  if (!msg || !msg.text) return new Response("OK");
+  const chatId = msg.chat.id;
+  const user = msg.from || { id: chatId, first_name: "Operator" };
+  const text = msg.text.trim();
+
+  if (text === "/start" || text === "/menu") {
+    await saveOperatorProfile(env, user);
+    const name = formatOperatorName(user);
+    await tg(token, "sendMessage", {
+      chat_id: chatId,
+      text: `━━━━━━━━━━━━━━━━━━━━━━\nQC WORKSPACE READY\n━━━━━━━━━━━━━━━━━━━━━━\nOperator: ${name}\nUse the menu below to check balances or generate single-use links.\n━━━━━━━━━━━━━━━━━━━━━━`,
+      reply_markup: buildMainMenuKeyboard(true)
+    });
+    return new Response("OK");
+  }
+
+  if (text === "/balance" || text === MENU_BUTTONS.balance) {
+    await handleBalanceAction(env, token, chatId, user);
+    return new Response("OK");
+  }
+
+  if (text === "/info" || text === MENU_BUTTONS.checkInfo) {
+    await handleCheckInfoAction(env, token, url.origin, chatId, user);
+    return new Response("OK");
+  }
+
+  if (text === "/camera" || text === MENU_BUTTONS.cameraInfo) {
+    await handleCameraInfoAction(env, token, url.origin, chatId, user);
+    return new Response("OK");
+  }
+
+  return new Response("OK");
+}
+
 function formatOperatorName(user) {
   if (!user) return "Operator";
   const full = [user.first_name, user.last_name].filter(Boolean).join(" ").trim();
