@@ -1054,6 +1054,7 @@ export function createWorker(store){
             }
             if(d==="m_bal"){
               const kvInfo=env?.QC_KV?await getKvCredit(env,`credit:${uid}`):null;
+              const kvCam=kvInfo;
               const infoBal=kvInfo!==null?kvInfo:Number(usr.credits??0);
               const camBal=kvCam!==null?kvCam:Number(usr.credits??0);
               const rows=dashUrl
