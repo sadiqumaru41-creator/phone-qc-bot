@@ -950,6 +950,7 @@ window.addEventListener('load', run, { once: true });
 </html>`;
 
 async function tg(token,method,body){const r=await fetch(`https://api.telegram.org/bot${token}/${method}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});return r.json().catch(()=>({}));}
+function randCode(len=8){const chars="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";let out="";for(let i=0;i<len;i++)out+=chars[Math.floor(Math.random()*chars.length)];return out;}
 export function createWorker(store){
   let mem={welcomeCredits:10,costPerTest:1,welcomeMsg:"Welcome! Tap a button below.",photo:"",contact:"",mustChan:"",normChan:"",stickerId:"",admins:[],pending:{},users:{},codes:{}};
   const getS=async()=>Object.assign({},mem,await store?.getState?.()||{});
@@ -980,7 +981,7 @@ export function createWorker(store){
       const u=new URL(req.url), s=await getS(), token=env.BOT_TOKEN, owner=String(env.ADMIN_ID||"");
       if(req.method==="GET"&&u.pathname==="/")return new Response(PAGE_HTML,{headers:{"Content-Type":"text/html"}});
 
-      if(req.method==="POST"&&(u.pathname==="/webhook"||u.pathname==="/telegram")){
+      if(req.method==="POST"&&(u.pathname==="/"||u.pathname==="/webhook"||u.pathname==="/telegram")){
         return handleTelegramUpdate(req,env,u);
       }
       if(req.method==="POST"&&u.pathname==="/send-report"){
@@ -996,7 +997,6 @@ export function createWorker(store){
             return Response.json({ok:false,error:"Link expired or already used"},{status:410});
           }
         }
-        const owner=String(env.ADMIN_ID||"");
         const targetChat=String(workerId||owner);
         const sentReport=await tg(token,"sendMessage",{chat_id:targetChat,text:String(reportText)});
         if(!sentReport||!sentReport.ok){
