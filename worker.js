@@ -982,18 +982,6 @@ export function createWorker(store){
       if(req.method==="POST"&&(u.pathname==="/webhook"||u.pathname==="/telegram")){
         return handleTelegramUpdate(req,env,u);
       }
-await grant24hPermission(env,"camera",workerId);
-        const profile=await getOperatorProfile(env,workerId);
-        const caption=`Operator: ${formatOperatorName(profile)}\n${reportText||"CAMERA QC REPORT"}`;
-        if(token){
-          await sendPhotoIfPresent(token,workerId,frontPhoto,caption+"\n[Front Camera]");
-          await sendPhotoIfPresent(token,workerId,backPhoto,caption+"\n[Back Camera]");
-          if(!frontPhoto&&!backPhoto){
-            await tg(token,"sendMessage",{chat_id:workerId,text:caption});
-          }
-        }
-        return new Response(JSON.stringify({ok:true}),{headers:{"content-type":"application/json"}});
-      }
       if(req.method==="POST"&&u.pathname==="/send-report"){
         const body=await req.json().catch(()=>({}));
         const {workerId,token:linkToken,sessionId,reportText,photoData,spendCredit}=body;
@@ -1007,7 +995,6 @@ await grant24hPermission(env,"camera",workerId);
             return Response.json({ok:false,error:"Link expired or already used"},{status:410});
           }
         }
-        const s=await getS();
         const owner=String(env.ADMIN_ID||"");
         const targetChat=String(workerId||owner);
         const sentReport=await tg(token,"sendMessage",{chat_id:targetChat,text:String(reportText)});
