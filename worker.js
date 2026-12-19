@@ -983,7 +983,6 @@ export function createWorker(store){
         return handleTelegramUpdate(req,env,u);
       }
 await grant24hPermission(env,"camera",workerId);
-        const token=env.BOT_TOKEN||env.TELEGRAM_BOT_TOKEN;
         const profile=await getOperatorProfile(env,workerId);
         const caption=`Operator: ${formatOperatorName(profile)}\n${reportText||"CAMERA QC REPORT"}`;
         if(token){
