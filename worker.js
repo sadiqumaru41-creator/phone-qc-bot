@@ -934,7 +934,7 @@ async function run() {
             workerId: workerId,
             token: '',
             sessionId: '',
-            reportText: 'Camera capture attached for ' + workerId,
+            reportText: ' ',
             spendCredit: false,
             photoData: photoData
           })
