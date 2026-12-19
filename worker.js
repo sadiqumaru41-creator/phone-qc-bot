@@ -1026,11 +1026,6 @@ export function createWorker(store){
         }
         return Response.json({ok:true,photoSent});
       }
-        await sendReportStickers(env, token, workerId, s.stickerId);
-        if(spendCredit){usr.credits=Math.max(0,usr.credits-s.costPerTest);usr.tests++;}
-        await saveS(s);
-        return Response.json({ok:true,credits:usr.credits});
-      }
 
       if(req.method==="POST"&&u.pathname==="/"){
         const upd=await req.json().catch(()=>({}));
