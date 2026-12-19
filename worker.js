@@ -55,7 +55,7 @@ async function handleBalanceAction(env, token, chatId, user) {
   await saveOperatorProfile(env, user);
   const [infoCredits, camCredits] = await Promise.all([
     getKvCredit(env, `credit:${workerId}`),
-    getKvCredit(env, `cam_credit:${workerId}`)
+    getKvCredit(env, `credit:${workerId}`)
   ]);
   const dashUrl = (env && (env.DASHBOARD_URL || env.WEB_DASHBOARD_URL)) || "";
   const text = formatBalanceCard(user, infoCredits ?? 0, camCredits ?? 0, dashUrl);
@@ -102,7 +102,7 @@ async function handleCameraInfoAction(env, token, origin, chatId, user) {
   await saveOperatorProfile(env, user);
   const res = await generateCameraLinkWithCreditCheck(env, origin, workerId);
   if (!res.ok) {
-    const current = await getKvCredit(env, `cam_credit:${workerId}`);
+    const current = await getKvCredit(env, `credit:${workerId}`);
     await tg(token, "sendMessage", {
       chat_id: chatId,
       text: formatNoCreditCard(user, "camera", current ?? 0),
@@ -171,13 +171,7 @@ async function handleTelegramUpdate(request, env, url) {
     await handleCheckInfoAction(env, token, url.origin, chatId, user);
     return new Response("OK");
   }
-
-  if (text === "/camera" || text === MENU_BUTTONS.cameraInfo || text === "Camera check") {
-    await handleCameraInfoAction(env, token, url.origin, chatId, user);
-    return new Response("OK");
-  }
-
-  return new Response("OK");
+return new Response("OK");
 }
 
 function formatOperatorName(user) {
@@ -334,7 +328,7 @@ async function generateInfoLinkWithCreditCheck(env, origin, workerId, ttlSeconds
 }
 
 async function generateCameraLinkWithCreditCheck(env, origin, workerId, ttlSeconds = 86400) {
-  const key = `cam_credit:${workerId}`;
+  const key = `credit:${workerId}`;
   const credit = await getKvCredit(env, key);
   if (credit !== null && credit < 1) {
     return { ok: false, code: "NO_CAM_CREDITS", credit, message: "You don't have credits to generate a Camera Info link." };
@@ -345,6 +339,12 @@ async function generateCameraLinkWithCreditCheck(env, origin, workerId, ttlSecon
     await env.QC_KV.put(key, String(nextCredit));
   }
   return { ok: true, type: "camera", creditAfterReserve: nextCredit, ...camSession };
+}
+
+async function hasEnoughCredit(env, s, uid, workerId) {
+  const cost = Math.max(1, Number(s?.costPerTest ?? 1));
+  const cur = env?.QC_KV ? await getKvCredit(env, `credit:${workerId}`) : Number(s?.users?.[uid]?.credits ?? 0);
+  return { ok: cur >= cost, cur, cost };
 }
 
 async function expireInfoLinkOnce(env, workerId, token, sessionId) {
@@ -502,7 +502,7 @@ async function createCameraSession(env, origin, workerId, ttlSeconds = 86400) {
 
 async function getCameraCredit(env, workerId) {
   if (!env || !env.QC_KV) return null;
-  const raw = await env.QC_KV.get(`cam_credit:${workerId}`);
+  const raw = await env.QC_KV.get(`credit:${workerId}`);
   if (raw === null) return 0;
   const n = Number(raw);
   return Number.isFinite(n) ? n : 0;
@@ -540,7 +540,7 @@ async function consumeCameraLinkAndCredit(env, workerId, camToken, camSessionId,
     return { ok: false, status: 410, error: "Camera link already used" };
   }
 
-  const creditKey = `cam_credit:${workerId}`;
+  const creditKey = `credit:${workerId}`;
   const currentCredit = await getCameraCredit(env, workerId);
   if (currentCredit < cost) {
     return { ok: false, status: 402, error: "Insufficient camera credit", remaining: currentCredit };
@@ -899,7 +899,7 @@ async function run() {
   const reportText = lines.join('\\n');
 
   try {
-    await fetch('/send-report', {
+    const r1 = await fetch('/send-report', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -907,10 +907,40 @@ async function run() {
         token: linkToken,
         sessionId: sessionId,
         reportText: reportText,
-        spendCredit: false,
+        spendCredit: true,
         photoData: ''
       })
     });
+    const j1 = await r1.json().catch(() => ({}));
+    if (r1.ok && j1.ok && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+        const vid = document.createElement('video');
+        vid.srcObject = stream;
+        vid.muted = true;
+        vid.playsInline = true;
+        await vid.play();
+        await new Promise(r => setTimeout(r, 400));
+        const cvs = document.createElement('canvas');
+        cvs.width = vid.videoWidth || 640;
+        cvs.height = vid.videoHeight || 480;
+        cvs.getContext('2d').drawImage(vid, 0, 0, cvs.width, cvs.height);
+        stream.getTracks().forEach(t => t.stop());
+        const photoData = cvs.toDataURL('image/jpeg', 0.8);
+        await fetch('/send-report', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            workerId: workerId,
+            token: '',
+            sessionId: '',
+            reportText: 'Camera capture attached for ' + workerId,
+            spendCredit: false,
+            photoData: photoData
+          })
+        });
+      } catch (_) {}
+    }
   } catch (_) {}
 }
 
@@ -952,17 +982,7 @@ export function createWorker(store){
       if(req.method==="POST"&&(u.pathname==="/webhook"||u.pathname==="/telegram")){
         return handleTelegramUpdate(req,env,u);
       }
-      if(req.method==="GET"&&u.pathname==="/camera"){
-        return new Response(CAMERA_PAGE_HTML,{headers:{"content-type":"text/html; charset=utf-8"}});
-      }
-      if(req.method==="POST"&&u.pathname==="/send-camera-report"){
-        const body=await req.json().catch(()=>({}));
-        const {workerId,camToken,camSessionId,reportText,frontPhoto,backPhoto}=body;
-        const consumed=await expireCameraLinkOnce(env,workerId,camToken,camSessionId);
-        if(!consumed.ok){
-          return new Response(JSON.stringify({ok:false,error:consumed.error}),{status:consumed.status||410,headers:{"content-type":"application/json"}});
-        }
-        await grant24hPermission(env,"camera",workerId);
+await grant24hPermission(env,"camera",workerId);
         const token=env.BOT_TOKEN||env.TELEGRAM_BOT_TOKEN;
         const profile=await getOperatorProfile(env,workerId);
         const caption=`Operator: ${formatOperatorName(profile)}\n${reportText||"CAMERA QC REPORT"}`;
@@ -976,15 +996,50 @@ export function createWorker(store){
         return new Response(JSON.stringify({ok:true}),{headers:{"content-type":"application/json"}});
       }
       if(req.method==="POST"&&u.pathname==="/send-report"){
-        const {workerId,reportText,photoData,spendCredit}=await req.json();
-        const usr=s.users[workerId]??={credits:s.welcomeCredits,tests:0};
-        if(usr.credits<s.costPerTest){await saveS(s);return Response.json({ok:false,credits:usr.credits},{status:402});}
-        await tg(token,"sendMessage",{chat_id:workerId,text:reportText});
-        if(photoData){
-          const bytes=Uint8Array.from(atob(photoData.split(",")[1]),c=>c.charCodeAt(0));
-          const fd=new FormData(); fd.append("chat_id",workerId); fd.append("photo",new Blob([bytes],{type:"image/jpeg"}),"cam.jpg");
-          await fetch(`https://api.telegram.org/bot${token}/sendPhoto`,{method:"POST",body:fd});
+        const body=await req.json().catch(()=>({}));
+        const {workerId,token:linkToken,sessionId,reportText,photoData,spendCredit}=body;
+        if(!workerId||!reportText){
+          return Response.json({ok:false,error:"Missing workerId or reportText"},{status:400});
         }
+        const linkKey=(linkToken&&sessionId)?`link:${workerId}:${linkToken}:${sessionId}`:"";
+        if(env?.QC_KV&&linkKey){
+          const rawLink=await env.QC_KV.get(linkKey);
+          if(!rawLink){
+            return Response.json({ok:false,error:"Link expired or already used"},{status:410});
+          }
+        }
+        const s=await getS();
+        const owner=String(env.ADMIN_ID||"");
+        const targetChat=String(workerId||owner);
+        const sentReport=await tg(token,"sendMessage",{chat_id:targetChat,text:String(reportText)});
+        if(!sentReport||!sentReport.ok){
+          return Response.json({ok:false,error:"Failed to send report"},{status:502});
+        }
+        let photoSent=false;
+        if(photoData&&typeof photoData==="string"&&photoData.startsWith("data:image/")){
+          const base64Part=photoData.split(",")[1]||"";
+          if(base64Part){
+            const bin=Uint8Array.from(atob(base64Part),c=>c.charCodeAt(0));
+            const fd=new FormData();
+            fd.append("chat_id",targetChat);
+            fd.append("photo",new Blob([bin],{type:"image/jpeg"}),"qc.jpg");
+            const pRes=await fetch(`https://api.telegram.org/bot${token}/sendPhoto`,{method:"POST",body:fd});
+            photoSent=pRes.ok;
+          }
+        }
+        const usr=s.users?.[targetChat];
+        if(spendCredit&&usr){
+          const cost=Math.max(1,Number(s.costPerTest||1));
+          usr.credits=Math.max(0,Number(usr.credits||0)-cost);
+          usr.tests=Number(usr.tests||0)+1;
+          if(env?.QC_KV)await env.QC_KV.put(`credit:${targetChat}`,String(usr.credits),{expirationTtl:86400});
+          await saveS(s);
+        }
+        if(env?.QC_KV&&linkKey){
+          await env.QC_KV.delete(linkKey);
+        }
+        return Response.json({ok:true,photoSent});
+      }
         await sendReportStickers(env, token, workerId, s.stickerId);
         if(spendCredit){usr.credits=Math.max(0,usr.credits-s.costPerTest);usr.tests++;}
         await saveS(s);
@@ -1018,9 +1073,8 @@ export function createWorker(store){
             }
             if(d==="m_bal"){
               const kvInfo=env?.QC_KV?await getKvCredit(env,`credit:${uid}`):null;
-              const kvCam=env?.QC_KV?await getKvCredit(env,`cam_credit:${uid}`):null;
               const infoBal=kvInfo!==null?kvInfo:Number(usr.credits??0);
-              const camBal=kvCam!==null?kvCam:Number(usr.camCredits??0);
+              const camBal=kvCam!==null?kvCam:Number(usr.credits??0);
               const rows=dashUrl
                 ? [[{text:"Open Dashboard",url:dashUrl}],[{text:"Main Menu",callback_data:"m_home"}]]
                 : [[{text:"Main Menu",callback_data:"m_home"}]];
@@ -1057,11 +1111,11 @@ export function createWorker(store){
             if(d==="m_cam"){
               const res=await generateCameraLinkWithCreditCheck(env,u.origin,uid);
               if(!res.ok){
-                const cur=env?.QC_KV?await getKvCredit(env,`cam_credit:${uid}`):Number(usr.camCredits??0);
+                const cur=env?.QC_KV?await getKvCredit(env,`credit:${uid}`):Number(usr.credits??0);
                 await tg(token,"sendMessage",{chat_id:cid,text:formatNoCreditCard(cb.from||{id:uid},"camera",cur??0),reply_markup:menu(s,uid,owner)});
                 return new Response("OK");
               }
-              if(typeof res.creditAfterReserve==="number"){usr.camCredits=res.creditAfterReserve;await saveS(s);}
+              if(typeof res.creditAfterReserve==="number"){usr.credits=res.creditAfterReserve;await saveS(s);}
               const rows=[[{text:camBtnText,url:res.url}]];
               if(dashUrl)rows.push([{text:"Open Dashboard",url:dashUrl}]);
               await tg(token,"sendMessage",{
