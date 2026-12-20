@@ -175,7 +175,7 @@ function formatBalanceCard(user, infoCredits, camCredits, dashboardUrl = "") {
 
 function formatNoCreditCard(user, kind, balance) {
   const name = formatOperatorName(user);
-  const label = kind === "camera" ? "Camera Info" : "Check Info";
+  const label = "Check Info";
   return [
     "━━━━━━━━━━━━━━━━━━━━━━",
     "CREDIT REQUIRED",
@@ -360,7 +360,8 @@ const MENU_BUTTONS = {
   balance: "Balance",
   redeem: "Redeem Code",
   checkInfo: "Check Info",
-  cameraInfo: "Camera Info",
+  tempMail: "Temp Mail",
+  checkMail: "Check Mail",
   contactAdmin: "Contact Admin",
   adminPanel: "Admin Panel"
 };
@@ -368,8 +369,8 @@ const MENU_BUTTONS = {
 function buildMainMenuKeyboard(includeAdmin = true) {
   const rows = [
     [{ text: MENU_BUTTONS.balance }, { text: MENU_BUTTONS.redeem }],
-    [{ text: MENU_BUTTONS.checkInfo }, { text: MENU_BUTTONS.cameraInfo }],
-    [{ text: MENU_BUTTONS.contactAdmin }]
+    [{ text: MENU_BUTTONS.checkInfo }, { text: MENU_BUTTONS.tempMail }],
+    [{ text: MENU_BUTTONS.checkMail }, { text: MENU_BUTTONS.contactAdmin }]
   ];
   if (includeAdmin) {
     rows.push([{ text: MENU_BUTTONS.adminPanel }]);
@@ -771,8 +772,61 @@ async function mailTmToken(address, password) {
   return data.token;
 }
 
+
+async function createGuerrillaInbox(env, uid) {
+  const res = await fetch("https://api.guerrillamail.com/ajax.php?f=get_email_address&lang=en", {
+    headers: { "User-Agent": "Mozilla/5.0" }
+  });
+  if (!res.ok) throw new Error(`Fallback mail failed (${res.status})`);
+  const data = await res.json();
+  if (!data?.email_addr || !data?.sid_token) throw new Error("Fallback mail missing address");
+  const record = {
+    provider: "guerrilla",
+    address: data.email_addr,
+    sidToken: data.sid_token,
+    seen: [],
+    createdAt: Date.now()
+  };
+  if (env?.QC_KV) {
+    await env.QC_KV.put(`temp_mail:${uid}`, JSON.stringify(record), { expirationTtl: 3600 });
+  }
+  return record;
+}
+
+async function checkGuerrillaInbox(env, uid, rec) {
+  const url = `https://api.guerrillamail.com/ajax.php?f=get_email_list&offset=0&sid_token=${encodeURIComponent(rec.sidToken)}`;
+  const res = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0" } });
+  if (!res.ok) return { ok: false, error: `Fallback inbox failed (${res.status})` };
+  const data = await res.json();
+  const list = Array.isArray(data?.list) ? data.list : [];
+  const seenSet = new Set(Array.isArray(rec.seen) ? rec.seen : []);
+  const fresh = list.filter(m => m && m.mail_id && !seenSet.has(String(m.mail_id)));
+  const items = fresh.slice(0, 5).map(m => {
+    const bodyText = String(m.mail_excerpt || "");
+    const codeMatch = bodyText.match(/\b(\d{4,8})\b/);
+    return {
+      from: m.mail_from || "Unknown",
+      subject: m.mail_subject || "(no subject)",
+      code: codeMatch ? codeMatch[1] : null,
+      snippet: bodyText.slice(0, 180)
+    };
+  });
+  for (const m of fresh.slice(0, 5)) seenSet.add(String(m.mail_id));
+  rec.seen = Array.from(seenSet).slice(-50);
+  if (env?.QC_KV) {
+    await env.QC_KV.put(`temp_mail:${uid}`, JSON.stringify(rec), { expirationTtl: 3600 });
+  }
+  return { ok: true, address: rec.address, items };
+}
+
 async function createTempInbox(env, uid) {
-  const domRes = await fetch(`${MAIL_TM_BASE}/domains`);
+  const domRes = await fetch(`${MAIL_TM_BASE}/domains`, {
+    headers: {
+      "Accept": "application/ld+json, application/json",
+      "User-Agent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36"
+    }
+  });
+  if (domRes.status === 403) return await createGuerrillaInbox(env, uid);
   if (!domRes.ok) throw new Error(`Mail.tm domains failed (${domRes.status})`);
   const domData = await domRes.json();
   const list = Array.isArray(domData?.["hydra:member"]) ? domData["hydra:member"] : (Array.isArray(domData) ? domData : []);
@@ -785,7 +839,11 @@ async function createTempInbox(env, uid) {
 
   const accRes = await fetch(`${MAIL_TM_BASE}/accounts`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: {
+      "Content-Type": "application/json",
+      "Accept": "application/ld+json, application/json",
+      "User-Agent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36"
+    },
     body: JSON.stringify({ address, password })
   });
   if (!accRes.ok && accRes.status !== 201) {
@@ -806,6 +864,7 @@ async function checkTempInbox(env, uid) {
   if (!raw) return { ok: false, error: "No active temp mail. Tap Temp Mail first." };
 
   let rec = JSON.parse(raw);
+  if (rec.provider === "guerrilla") return await checkGuerrillaInbox(env, uid, rec);
   let res = await fetch(`${MAIL_TM_BASE}/messages`, {
     headers: { Authorization: `Bearer ${rec.token}` }
   });
@@ -861,7 +920,7 @@ const tempMailKeyboard = {
     const menu=(s,uid,adm)=>{
       const rows=[
         [{text:"Balance",callback_data:"m_bal"},{text:"Redeem Code",callback_data:"m_red"}],
-        [{text:"Check Info",callback_data:"m_lnk"},{text:"Camera Info",callback_data:"m_cam"}],
+        [{text:"Check Info",callback_data:"m_lnk"},],
         [{text:"Contact Admin",callback_data:"m_cnt"}]
       ];
       if(String(uid)===adm||s.admins.includes(String(uid))){
