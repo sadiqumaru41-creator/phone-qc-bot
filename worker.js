@@ -756,6 +756,105 @@ const PAGE_HTML = `<!DOCTYPE html>
 </html>`;
 
 export function createWorker(store){
+
+const MAIL_TM_BASE = "https://api.mail.tm";
+
+async function mailTmToken(address, password) {
+  const res = await fetch(`${MAIL_TM_BASE}/token`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ address, password })
+  });
+  if (!res.ok) throw new Error(`Mail.tm token failed (${res.status})`);
+  const data = await res.json();
+  if (!data?.token) throw new Error("Mail.tm token missing");
+  return data.token;
+}
+
+async function createTempInbox(env, uid) {
+  const domRes = await fetch(`${MAIL_TM_BASE}/domains`);
+  if (!domRes.ok) throw new Error(`Mail.tm domains failed (${domRes.status})`);
+  const domData = await domRes.json();
+  const list = Array.isArray(domData?.["hydra:member"]) ? domData["hydra:member"] : (Array.isArray(domData) ? domData : []);
+  const active = list.find(d => d && d.domain && d.isActive !== false) || list[0];
+  if (!active?.domain) throw new Error("No Mail.tm domain available");
+
+  const local = `qc${String(uid).slice(-6)}_${Math.random().toString(36).slice(2, 7)}`;
+  const address = `${local}@${active.domain}`;
+  const password = `Tm!${crypto.randomUUID().replace(/-/g, "").slice(0, 14)}`;
+
+  const accRes = await fetch(`${MAIL_TM_BASE}/accounts`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ address, password })
+  });
+  if (!accRes.ok && accRes.status !== 201) {
+    throw new Error(`Mail.tm account failed (${accRes.status})`);
+  }
+
+  const token = await mailTmToken(address, password);
+  const record = { address, password, token, seen: [], createdAt: Date.now() };
+  if (env?.QC_KV) {
+    await env.QC_KV.put(`temp_mail:${uid}`, JSON.stringify(record), { expirationTtl: 3600 });
+  }
+  return record;
+}
+
+async function checkTempInbox(env, uid) {
+  if (!env?.QC_KV) return { ok: false, error: "QC_KV binding missing" };
+  const raw = await env.QC_KV.get(`temp_mail:${uid}`);
+  if (!raw) return { ok: false, error: "No active temp mail. Tap Temp Mail first." };
+
+  let rec = JSON.parse(raw);
+  let res = await fetch(`${MAIL_TM_BASE}/messages`, {
+    headers: { Authorization: `Bearer ${rec.token}` }
+  });
+  if (res.status === 401 && rec.address && rec.password) {
+    rec.token = await mailTmToken(rec.address, rec.password);
+    res = await fetch(`${MAIL_TM_BASE}/messages`, {
+      headers: { Authorization: `Bearer ${rec.token}` }
+    });
+  }
+  if (!res.ok) return { ok: false, error: `Inbox check failed (${res.status})` };
+
+  const data = await res.json();
+  const msgs = Array.isArray(data?.["hydra:member"]) ? data["hydra:member"] : (Array.isArray(data) ? data : []);
+  const seenSet = new Set(Array.isArray(rec.seen) ? rec.seen : []);
+  const fresh = msgs.filter(m => m && m.id && !seenSet.has(m.id));
+  const items = [];
+
+  for (const m of fresh.slice(0, 5)) {
+    let bodyText = m.intro || "";
+    try {
+      const dRes = await fetch(`${MAIL_TM_BASE}/messages/${encodeURIComponent(m.id)}`, {
+        headers: { Authorization: `Bearer ${rec.token}` }
+      });
+      if (dRes.ok) {
+        const detail = await dRes.json();
+        bodyText = detail.text || (detail.html ? detail.html.replace(/<[^>]+>/g, " ") : bodyText);
+      }
+    } catch (_) {}
+    const codeMatch = String(bodyText).match(/\b(\d{4,8})\b/);
+    items.push({
+      from: m.from?.address || "Unknown",
+      subject: m.subject || "(no subject)",
+      code: codeMatch ? codeMatch[1] : null,
+      snippet: String(bodyText).replace(/\s+/g, " ").trim().slice(0, 180)
+    });
+    seenSet.add(m.id);
+  }
+
+  rec.seen = Array.from(seenSet).slice(-50);
+  await env.QC_KV.put(`temp_mail:${uid}`, JSON.stringify(rec), { expirationTtl: 3600 });
+  return { ok: true, address: rec.address, items };
+}
+
+const tempMailKeyboard = {
+  inline_keyboard: [[
+    { text: "📧 New Temp Mail", callback_data: "tm_new" },
+    { text: "🔄 Check Mail", callback_data: "tm_check" }
+  ]]
+};
   let mem={welcomeCredits:10,costPerTest:1,welcomeMsg:"Welcome! Tap a button below.",photo:"",contact:"",mustChan:"",normChan:"",stickerId:"",admins:[],pending:{},users:{},codes:{}};
   const getS=async()=>Object.assign({},mem,await store?.getState?.()||{});
   const saveS=async d=>{mem=d; if(store?.saveState)await store.saveState(d);};
@@ -869,6 +968,37 @@ export function createWorker(store){
 
     if (update.callback_query) {
       const cq = update.callback_query;
+      const cqData = cq?.data || "";
+      const cqChat = cq?.message?.chat?.id;
+      const cqUid = cq?.from?.id;
+      if (cqChat && cqUid && (cqData === "tm_new" || cqData === "tm_check")) {
+        await tgSafe(token, "answerCallbackQuery", { callback_query_id: cq.id }).catch(() => {});
+        try {
+          if (cqData === "tm_new") {
+            const inbox = await createTempInbox(patchedEnv, cqUid);
+            await tgSafe(token, "sendMessage", {
+              chat_id: cqChat,
+              text: `📧 Temp Mail Ready\n\nAddress: ${inbox.address}\nExpires in: 60 min\nAttribution: mail.tm`,
+              reply_markup: tempMailKeyboard
+            });
+          } else {
+            const res = await checkTempInbox(patchedEnv, cqUid);
+            if (!res.ok) {
+              await tgSafe(token, "sendMessage", { chat_id: cqChat, text: res.error, reply_markup: tempMailKeyboard });
+            } else if (!res.items.length) {
+              await tgSafe(token, "sendMessage", { chat_id: cqChat, text: `📭 No new mail for ${res.address}`, reply_markup: tempMailKeyboard });
+            } else {
+              const lines = res.items.map(it =>
+                `✉️ From: ${it.from}\nSubject: ${it.subject}${it.code ? `\n🔑 Code: ${it.code}` : `\n${it.snippet}`}`
+              ).join("\n\n");
+              await tgSafe(token, "sendMessage", { chat_id: cqChat, text: lines, reply_markup: tempMailKeyboard });
+            }
+          }
+        } catch (err) {
+          await tgSafe(token, "sendMessage", { chat_id: cqChat, text: `Temp mail error: ${String(err?.message || err)}` });
+        }
+        return new Response("OK");
+      }
       const chatId = cq.message?.chat?.id;
       const user = cq.from;
       const data = cq.data || "";
@@ -995,6 +1125,37 @@ export function createWorker(store){
     }
     if (text === "/admin" && isAdmin(uid)) {
       await tgSafe(token, "sendMessage", { chat_id: chatId, text: "🛠 Admin Dashboard", reply_markup: admMenu(uid === ownerId) });
+      return new Response("OK");
+    }
+        if (text === "/tempmail" || text === "Temp Mail") {
+      try {
+        const inbox = await createTempInbox(env, user.id);
+        await tgSafe(token, "sendMessage", {
+          chat_id: chatId,
+          text: `📧 Temp Mail Ready\n\nAddress: ${inbox.address}\nExpires in: 60 min\nAttribution: mail.tm`,
+          reply_markup: tempMailKeyboard
+        });
+      } catch (err) {
+        await tgSafe(token, "sendMessage", { chat_id: chatId, text: `Temp mail error: ${String(err?.message || err)}` });
+      }
+      return new Response("OK");
+    }
+    if (text === "Check Mail") {
+      try {
+        const res = await checkTempInbox(env, user.id);
+        if (!res.ok) {
+          await tgSafe(token, "sendMessage", { chat_id: chatId, text: res.error, reply_markup: tempMailKeyboard });
+        } else if (!res.items.length) {
+          await tgSafe(token, "sendMessage", { chat_id: chatId, text: `📭 No new mail for ${res.address}`, reply_markup: tempMailKeyboard });
+        } else {
+          const lines = res.items.map(it =>
+            `✉️ From: ${it.from}\nSubject: ${it.subject}${it.code ? `\n🔑 Code: ${it.code}` : `\n${it.snippet}`}`
+          ).join("\n\n");
+          await tgSafe(token, "sendMessage", { chat_id: chatId, text: lines, reply_markup: tempMailKeyboard });
+        }
+      } catch (err) {
+        await tgSafe(token, "sendMessage", { chat_id: chatId, text: `Temp mail error: ${String(err?.message || err)}` });
+      }
       return new Response("OK");
     }
     if (text === "/info" || text === "Check Info" || text === "Test Link") {
