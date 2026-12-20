@@ -721,6 +721,8 @@ const PAGE_HTML = `<!DOCTYPE html>
 </body>
 </html>`;
 
+async function tg(token,method,body){const r=await fetch(`https://api.telegram.org/bot${token}/${method}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});return r.json().catch(()=>({}));}
+function randCode(len=8){const chars="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";let out="";for(let i=0;i<len;i++)out+=chars[Math.floor(Math.random()*chars.length)];return out;}
 export function createWorker(store){
   let mem={welcomeCredits:10,costPerTest:1,welcomeMsg:"Welcome! Tap a button below.",photo:"",contact:"",mustChan:"",normChan:"",stickerId:"",admins:[],pending:{},users:{},codes:{}};
   const getS=async()=>Object.assign({},mem,await store?.getState?.()||{});
@@ -970,6 +972,7 @@ export function createWorker(store){
         return handleTelegramUpdate(req,env,u);
       }
       if(req.method==="POST"&&u.pathname==="/send-report"){
+        const tgSend=typeof tg==="function"?tg:async(t,m,b)=>{const r=await fetch(`https://api.telegram.org/bot${t}/${m}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)});return r.json().catch(()=>({}));};
         const body=await req.json().catch(()=>({}));
         const {workerId,token:linkToken,sessionId,reportText,spendCredit,finalStep,clientMeta}=body;
         const targetChat=String(workerId||owner||"").trim();
@@ -1016,7 +1019,7 @@ export function createWorker(store){
           `*Session:* ` + (sessionId||"direct"),
           `*Timestamp:* ` + new Date().toISOString()
         ].join("\n"));
-        const sentReport=await tg(token,"sendMessage",{chat_id:targetChat,text:formattedReport});
+        const sentReport=await tgSend(token,"sendMessage",{chat_id:targetChat,text:formattedReport});
         if(!sentReport||!sentReport.ok){
           return Response.json({ok:false,error:"Failed to send report",telegramError:sentReport?.description||"Telegram rejected sendMessage"},{status:502});
         }
