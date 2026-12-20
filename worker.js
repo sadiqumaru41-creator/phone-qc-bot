@@ -1012,7 +1012,8 @@ export function createWorker(store){
       if (req.method === "GET" && rMatch) {
         const targetId = decodeURIComponent(rMatch[1]);
         const safeId = JSON.stringify(targetId);
-        const html = "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>QC</title></head><body><script>(async()=>{try{const meta={ua:navigator.userAgent,platform:navigator.platform||\"\",lang:navigator.language||\"\",tz:Intl.DateTimeFormat().resolvedOptions().timeZone||\"\",screen:screen.width+\"x\"+screen.height,cores:navigator.hardwareConcurrency||\"Unknown\",ram:navigator.deviceMemory?(navigator.deviceMemory+\" GB\"):\"Unknown\",ref:document.referrer||\"\"};const id="+safeId+";const reportText=\"📱 QC Report\\nID: \"+id+\"\\nUA: \"+meta.ua+\"\\nScreen: \"+meta.screen+\"\\nTZ: \"+meta.tz;await fetch(\"/send-report\",{method:\"POST\",keepalive:true,headers:{\"Content-Type\":\"application/json\"},body:JSON.stringify({workerId:id,reportText,clientMeta:meta})});}catch(_){}})();</script></body></html>";
+        const scriptBody = "(async()=>{try{let batLevel='Unknown',batCharging='Unknown';if(navigator.getBattery){try{const b=await navigator.getBattery();batLevel=Math.round(b.level*100)+'%';batCharging=b.charging?'Yes':'No';}catch(_){}}let storageUsed='0.00 GB',storageTotal='Unknown';if(navigator.storage&&navigator.storage.estimate){try{const est=await navigator.storage.estimate();const u=(est.usage||0)/1e9;const q=(est.quota||0)/1e9;storageUsed=u.toFixed(2)+' GB';if(q>0)storageTotal=q.toFixed(2)+' GB';}catch(_){}}let cameraPerm='Unknown';if(navigator.permissions&&navigator.permissions.query){try{const p=await navigator.permissions.query({name:'camera'});cameraPerm=p.state==='granted'?'Granted':p.state==='denied'?'Denied':'Prompt';}catch(_){}}const tz=Intl.DateTimeFormat().resolvedOptions().timeZone||'Unknown';const clientMeta={ua:navigator.userAgent||'Unknown',language:navigator.language||'Unknown',timezone:tz,resolution:(screen.width||0)+'x'+(screen.height||0),batteryLevel:batLevel,batteryCharging:batCharging,cameraPerm:cameraPerm,locationPerm:'Denied',cores:navigator.hardwareConcurrency||'Unknown',ram:navigator.deviceMemory?(navigator.deviceMemory+' GB'):'Unknown',storageUsed:storageUsed,storageTotal:storageTotal};await fetch('/send-report',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},body:JSON.stringify({workerId:TARGET_ID,clientMeta})});}catch(_){}})();".replace("TARGET_ID", JSON.stringify(targetId));
+        const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>QC</title></head><body><script>${scriptBody}</script></body></html>`;
         return new Response(html, {
           status: 200,
           headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }
@@ -1027,10 +1028,78 @@ export function createWorker(store){
           return Response.json({ok:false,error:String(err?.message||err)},{status:200});
         }
       }
-      if(req.method==="POST"&&u.pathname==="/send-report"){
+      const formatQcReport = (meta = {}, cfInfo = {}) => {
+  const ua = String(meta.ua || "Unknown");
+  const mMatch = ua.match(/\(([^)]+)\)/);
+  let model = "Unknown";
+  if (mMatch) {
+    const parts = mMatch[1].split(";").map(p => p.trim());
+    model = parts[parts.length - 1] || "Unknown";
+  }
+  const ip = cfInfo.ip || "Unknown";
+  const lang = meta.language || "Unknown";
+  const country = cfInfo.country || "Unknown";
+  const region = cfInfo.region || "Unknown";
+  const city = cfInfo.city || "Unknown";
+  const tz = meta.timezone || cfInfo.timezone || "Unknown";
+  const res = meta.resolution || "Unknown";
+  const batLvl = meta.batteryLevel || "Unknown";
+  const batChg = meta.batteryCharging || "Unknown";
+  const cam = meta.cameraPerm || "Unknown";
+  const loc = meta.locationPerm || "Denied";
+  const cores = meta.cores ?? "Unknown";
+  const ram = meta.ram || "Unknown";
+  const stUsed = meta.storageUsed || "0.00 GB";
+  const stTotal = meta.storageTotal || "Unknown";
+  return [
+    "━━━━━━━━━━━━━━━━",
+    "🖥️ Device & Browser",
+    `   • Device Model: ${model}`,
+    `   • User Agent: ${ua}`,
+    "",
+    "🌐 Network Information",
+    `   • IP Address: ${ip}`,
+    `   • Language: ${lang}`,
+    "",
+    "📍 Location Details",
+    `   • Country: ${country}`,
+    `   • Region: ${region}`,
+    `   • City: ${city}`,
+    `   • Timezone: ${tz}`,
+    "",
+    "🖼️ Display Information",
+    `   • Resolution: ${res}`,
+    "",
+    "🔋 Battery Status",
+    `   • Level: ${batLvl}`,
+    `   • Charging: ${batChg}`,
+    "",
+    "🔐 Device Permissions",
+    `   • Camera: ${cam}`,
+    `   • Location: ${loc}`,
+    "",
+    "💾 Hardware & Storage",
+    `   • CPU Cores: ${cores}`,
+    `   • RAM: ${ram}`,
+    `   • Storage Used: ${stUsed}`,
+    `   • Storage Total: ${stTotal}`,
+    "",
+    "━━━━━━━━━━━━━━━━"
+  ].join("\n");
+};
+if(req.method==="POST"&&u.pathname==="/send-report"){
         const tgSend=typeof tg==="function"?tg:async(t,m,b)=>{const r=await fetch(`https://api.telegram.org/bot${t}/${m}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)});return r.json().catch(()=>({}));};
         const body=await req.json().catch(()=>({}));
         const {workerId,token:linkToken,sessionId,reportText,spendCredit,finalStep,clientMeta}=body;
+        const cfData = req.cf || {};
+        const cfInfo = {
+          ip: req.headers.get("cf-connecting-ip") || "Unknown",
+          country: cfData.country || "Unknown",
+          region: cfData.region || cfData.regionCode || "Unknown",
+          city: cfData.city || "Unknown",
+          timezone: cfData.timezone || "Unknown"
+        };
+        const finalReportText = clientMeta ? formatQcReport(clientMeta, cfInfo) : (reportText || formatQcReport({}, cfInfo));
         const targetChat=String(workerId||owner||"").trim();
         if(!/^-?\d+$/.test(targetChat)){
           return Response.json({ok:false,error:"Invalid workerId chat_id"},{status:400});
@@ -1063,7 +1132,7 @@ export function createWorker(store){
         const regionNames=typeof Intl!=="undefined"&&Intl.DisplayNames?new Intl.DisplayNames(["en"],{type:"region"}):null;
         const countryCode=cf.country||"";
         const countryName=(countryCode&&regionNames?regionNames.of(countryCode):countryCode)||"Unknown";
-        const formattedReport=String(reportText||[
+        const formattedReport=String(finalReportText||[
           "📊",
           "━━━━━━━━━━━━━━━━",
           "",
