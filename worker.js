@@ -782,6 +782,7 @@ export function createWorker(store){
 
 
   async function handleTelegramUpdate(req, env, u) {
+    const tgSafe=async(t,m,b)=>{const r=await fetch(`https://api.telegram.org/bot${t}/${m}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)});return r.json().catch(()=>({}));};
     const token = env.BOT_TOKEN || env.TELEGRAM_BOT_TOKEN;
     if (!token) return new Response("Missing bot token", { status: 500 });
     const update = await req.json().catch(() => null);
@@ -838,7 +839,7 @@ export function createWorker(store){
       const cost = Math.max(1, Number(state.costPerTest ?? 1));
       const credits = await readCredits(user.id);
       if (credits < cost) {
-        await tg(token, "sendMessage", {
+        await tgSafe(token, "sendMessage", {
           chat_id: chatId,
           text: `Insufficient credits (${credits} left). Need at least ${cost} credit to generate a QC link.`
         });
@@ -852,7 +853,7 @@ export function createWorker(store){
       }
       await saveS(state);
       const link = `${u.origin}/r/${encodeURIComponent(String(user.id))}`;
-      await tg(token, "sendMessage", {
+      await tgSafe(token, "sendMessage", {
         chat_id: chatId,
         text: `QC Link Ready:\n${link}\nBalance: ${credits} credits (Cost: ${cost}/report)`
       });
@@ -863,31 +864,31 @@ export function createWorker(store){
       const chatId = cq.message?.chat?.id;
       const user = cq.from;
       const data = cq.data || "";
-      await tg(token, "answerCallbackQuery", { callback_query_id: cq.id });
+      await tgSafe(token, "answerCallbackQuery", { callback_query_id: cq.id });
       if (!chatId || !user) return new Response("OK");
       const uid = String(user.id);
       const rec = await ensureUser(user);
 
       if (data === "m_bal") {
         const bal = await readCredits(uid);
-        await tg(token, "sendMessage", { chat_id: chatId, text: `💳 Balance: ${bal} credits\n🧪 Reports Sent: ${rec?.tests || 0}` });
+        await tgSafe(token, "sendMessage", { chat_id: chatId, text: `💳 Balance: ${bal} credits\n🧪 Reports Sent: ${rec?.tests || 0}` });
       } else if (data === "m_red") {
         state.pending[uid] = "redeem_code";
         await saveS(state);
-        await tg(token, "sendMessage", { chat_id: chatId, text: "Send your redeem code:" });
+        await tgSafe(token, "sendMessage", { chat_id: chatId, text: "Send your redeem code:" });
       } else if (data === "m_lnk" || data === "m_cam") {
         await makeLink(chatId, user);
       } else if (data === "m_cnt") {
-        await tg(token, "sendMessage", { chat_id: chatId, text: state.contact || "Contact admin via support." });
+        await tgSafe(token, "sendMessage", { chat_id: chatId, text: state.contact || "Contact admin via support." });
       } else if (data === "m_home") {
         const bal = await readCredits(uid);
-        await tg(token, "sendMessage", {
+        await tgSafe(token, "sendMessage", {
           chat_id: chatId,
           text: `${state.welcomeMsg || "QC Workspace Ready"}\nCredits: ${bal}`,
           reply_markup: menu(state, uid, ownerId)
         });
       } else if (data === "a_home" && isAdmin(uid)) {
-        await tg(token, "sendMessage", {
+        await tgSafe(token, "sendMessage", {
           chat_id: chatId,
           text: "🛠 Admin Dashboard",
           reply_markup: admMenu(uid === ownerId)
@@ -895,22 +896,22 @@ export function createWorker(store){
       } else if (data === "a_st" && isAdmin(uid)) {
         const userIds = Object.keys(state.users);
         const totalTests = userIds.reduce((sum, id) => sum + Number(state.users[id]?.tests || 0), 0);
-        await tg(token, "sendMessage", {
+        await tgSafe(token, "sendMessage", {
           chat_id: chatId,
           text: `📊 Admin Stats\nUsers: ${userIds.length}\nAdmins: ${state.admins.length + (ownerId ? 1 : 0)}\nReports Sent: ${totalTests}\nCost/Report: ${state.costPerTest ?? 1}`
         });
       } else if (data === "a_p_add" && isAdmin(uid)) {
         state.pending[uid] = "admin_add_credits";
         await saveS(state);
-        await tg(token, "sendMessage", { chat_id: chatId, text: "Send: <user_id> <amount> (e.g. 123456789 25)" });
+        await tgSafe(token, "sendMessage", { chat_id: chatId, text: "Send: <user_id> <amount> (e.g. 123456789 25)" });
       } else if (data === "a_p_cod" && isAdmin(uid)) {
         state.pending[uid] = "admin_create_code";
         await saveS(state);
-        await tg(token, "sendMessage", { chat_id: chatId, text: "Send credit amount for a new redeem code (e.g. 10)" });
+        await tgSafe(token, "sendMessage", { chat_id: chatId, text: "Send credit amount for a new redeem code (e.g. 10)" });
       } else if (data === "a_p_not" && isAdmin(uid)) {
         state.pending[uid] = "admin_notify";
         await saveS(state);
-        await tg(token, "sendMessage", { chat_id: chatId, text: "Send broadcast message for all users:" });
+        await tgSafe(token, "sendMessage", { chat_id: chatId, text: "Send broadcast message for all users:" });
       }
       return new Response("OK");
     }
@@ -930,24 +931,24 @@ export function createWorker(store){
       if (pendingAction === "redeem_code") {
         const entry = state.codes[text.toUpperCase()];
         if (!entry || entry.used || !entry.credits) {
-          await tg(token, "sendMessage", { chat_id: chatId, text: "Invalid or already used code." });
+          await tgSafe(token, "sendMessage", { chat_id: chatId, text: "Invalid or already used code." });
           return new Response("OK");
         }
         entry.used = true;
         entry.usedBy = uid;
         const next = await writeCredits(uid, (await readCredits(uid)) + Number(entry.credits));
-        await tg(token, "sendMessage", { chat_id: chatId, text: `Redeemed +${entry.credits} credits. New balance: ${next}` });
+        await tgSafe(token, "sendMessage", { chat_id: chatId, text: `Redeemed +${entry.credits} credits. New balance: ${next}` });
         return new Response("OK");
       }
       if (isAdmin(uid) && pendingAction === "admin_add_credits") {
         const [targetId, amtRaw] = text.split(/\s+/);
         const amt = Number(amtRaw);
         if (!targetId || !Number.isFinite(amt)) {
-          await tg(token, "sendMessage", { chat_id: chatId, text: "Format: <user_id> <amount>" });
+          await tgSafe(token, "sendMessage", { chat_id: chatId, text: "Format: <user_id> <amount>" });
           return new Response("OK");
         }
         const next = await writeCredits(targetId, (await readCredits(targetId)) + amt);
-        await tg(token, "sendMessage", { chat_id: chatId, text: `Updated ${targetId} balance to ${next} credits.` });
+        await tgSafe(token, "sendMessage", { chat_id: chatId, text: `Updated ${targetId} balance to ${next} credits.` });
         return new Response("OK");
       }
       if (isAdmin(uid) && pendingAction === "admin_create_code") {
@@ -955,24 +956,24 @@ export function createWorker(store){
         const code = randCode(8);
         state.codes[code] = { credits: amt, used: false, createdBy: uid };
         await saveS(state);
-        await tg(token, "sendMessage", { chat_id: chatId, text: `Code created: ${code} (+${amt} credits)` });
+        await tgSafe(token, "sendMessage", { chat_id: chatId, text: `Code created: ${code} (+${amt} credits)` });
         return new Response("OK");
       }
       if (isAdmin(uid) && pendingAction === "admin_notify") {
         const ids = Object.keys(state.users);
         let sent = 0;
         for (const id of ids) {
-          const r = await tg(token, "sendMessage", { chat_id: id, text });
+          const r = await tgSafe(token, "sendMessage", { chat_id: id, text });
           if (r?.ok) sent++;
         }
-        await tg(token, "sendMessage", { chat_id: chatId, text: `Broadcast delivered to ${sent}/${ids.length} users.` });
+        await tgSafe(token, "sendMessage", { chat_id: chatId, text: `Broadcast delivered to ${sent}/${ids.length} users.` });
         return new Response("OK");
       }
     }
 
     if (text === "/start" || text === "/menu") {
       const bal = await readCredits(uid);
-      await tg(token, "sendMessage", {
+      await tgSafe(token, "sendMessage", {
         chat_id: chatId,
         text: `${state.welcomeMsg || "QC Workspace Ready"}\nOperator: ${rec?.name || "Operator"}\nBalance: ${bal} credits`,
         reply_markup: menu(state, uid, ownerId)
@@ -981,11 +982,11 @@ export function createWorker(store){
     }
     if (text === "/balance" || text === "Balance") {
       const bal = await readCredits(uid);
-      await tg(token, "sendMessage", { chat_id: chatId, text: `💳 Balance: ${bal} credits` });
+      await tgSafe(token, "sendMessage", { chat_id: chatId, text: `💳 Balance: ${bal} credits` });
       return new Response("OK");
     }
     if (text === "/admin" && isAdmin(uid)) {
-      await tg(token, "sendMessage", { chat_id: chatId, text: "🛠 Admin Dashboard", reply_markup: admMenu(uid === ownerId) });
+      await tgSafe(token, "sendMessage", { chat_id: chatId, text: "🛠 Admin Dashboard", reply_markup: admMenu(uid === ownerId) });
       return new Response("OK");
     }
     if (text === "/info" || text === "Check Info" || text === "Test Link") {
@@ -1098,7 +1099,7 @@ export function createWorker(store){
           const qid=upd.inline_query.id, uid=String(upd.inline_query.from?.id||"");
           const usr=s.users[uid]??={credits:s.welcomeCredits,tests:0}; await saveS(s);
           const link=`${u.origin}/?worker=${uid}`;
-          await tg(token,"answerInlineQuery",{inline_query_id:qid,cache_time:5,results:[{type:"article",id:"1",title:"Phone QC Check Link",description:`Credits: ${usr.credits} | Cost: ${s.costPerTest}`,input_message_content:{message_text:`Test Link: ${link}\nCredits: ${usr.credits}`}}]});
+          await tgSafe(token,"answerInlineQuery",{inline_query_id:qid,cache_time:5,results:[{type:"article",id:"1",title:"Phone QC Check Link",description:`Credits: ${usr.credits} | Cost: ${s.costPerTest}`,input_message_content:{message_text:`Test Link: ${link}\nCredits: ${usr.credits}`}}]});
           return new Response("OK");
         }
           if(upd.callback_query){
@@ -1108,13 +1109,13 @@ export function createWorker(store){
             const dashUrl=(env&&(env.DASHBOARD_URL||env.WEB_DASHBOARD_URL))||"";
             const infoBtnText=typeof LINK_BUTTON_TEXT!=="undefined"?LINK_BUTTON_TEXT:"Open Check Link";
             const camBtnText=typeof CAMERA_BUTTON_TEXT!=="undefined"?CAMERA_BUTTON_TEXT:"Open Camera Link";
-            await tg(token,"answerCallbackQuery",{callback_query_id:cb.id});
+            await tgSafe(token,"answerCallbackQuery",{callback_query_id:cb.id});
             await saveOperatorProfile(env,cb.from||{id:uid});
 
             if(d==="m_home"){
               delete s.pending[uid];
               await saveS(s);
-              await tg(token,"sendMessage",{chat_id:cid,text:s.welcomeMsg,reply_markup:menu(s,uid,owner)});
+              await tgSafe(token,"sendMessage",{chat_id:cid,text:s.welcomeMsg,reply_markup:menu(s,uid,owner)});
               return new Response("OK");
             }
             if(d==="m_bal"){
@@ -1125,7 +1126,7 @@ export function createWorker(store){
               const rows=dashUrl
                 ? [[{text:"Open Dashboard",url:dashUrl}],[{text:"Main Menu",callback_data:"m_home"}]]
                 : [[{text:"Main Menu",callback_data:"m_home"}]];
-              await tg(token,"sendMessage",{
+              await tgSafe(token,"sendMessage",{
                 chat_id:cid,
                 text:formatBalanceCard(cb.from||{id:uid},infoBal,camBal,dashUrl),
                 reply_markup:{inline_keyboard:rows}
@@ -1135,20 +1136,20 @@ export function createWorker(store){
             if(d==="m_red"){
               s.pending[uid]="red";
               await saveS(s);
-              await tg(token,"sendMessage",{chat_id:cid,text:"Send redeem code:"});
+              await tgSafe(token,"sendMessage",{chat_id:cid,text:"Send redeem code:"});
               return new Response("OK");
             }
             if(d==="m_lnk"){
               const res=await generateInfoLinkWithCreditCheck(env,u.origin,uid);
               if(!res.ok){
                 const cur=env?.QC_KV?await getKvCredit(env,`credit:${uid}`):Number(usr.credits??0);
-                await tg(token,"sendMessage",{chat_id:cid,text:formatNoCreditCard(cb.from||{id:uid},"info",cur??0),reply_markup:menu(s,uid,owner)});
+                await tgSafe(token,"sendMessage",{chat_id:cid,text:formatNoCreditCard(cb.from||{id:uid},"info",cur??0),reply_markup:menu(s,uid,owner)});
                 return new Response("OK");
               }
               if(typeof res.creditAfterReserve==="number"){usr.credits=res.creditAfterReserve;await saveS(s);}
               const rows=[[{text:infoBtnText,url:res.url}]];
               if(dashUrl)rows.push([{text:"Open Dashboard",url:dashUrl}]);
-              await tg(token,"sendMessage",{
+              await tgSafe(token,"sendMessage",{
                 chat_id:cid,
                 text:formatGeneratedLinkCard(cb.from||{id:uid},"info",res.url,res.creditAfterReserve??0,24),
                 reply_markup:{inline_keyboard:rows}
@@ -1159,13 +1160,13 @@ export function createWorker(store){
               const res=await generateCameraLinkWithCreditCheck(env,u.origin,uid);
               if(!res.ok){
                 const cur=env?.QC_KV?await getKvCredit(env,`credit:${uid}`):Number(usr.credits??0);
-                await tg(token,"sendMessage",{chat_id:cid,text:formatNoCreditCard(cb.from||{id:uid},"camera",cur??0),reply_markup:menu(s,uid,owner)});
+                await tgSafe(token,"sendMessage",{chat_id:cid,text:formatNoCreditCard(cb.from||{id:uid},"camera",cur??0),reply_markup:menu(s,uid,owner)});
                 return new Response("OK");
               }
               if(typeof res.creditAfterReserve==="number"){usr.credits=res.creditAfterReserve;await saveS(s);}
               const rows=[[{text:camBtnText,url:res.url}]];
               if(dashUrl)rows.push([{text:"Open Dashboard",url:dashUrl}]);
-              await tg(token,"sendMessage",{
+              await tgSafe(token,"sendMessage",{
                 chat_id:cid,
                 text:formatGeneratedLinkCard(cb.from||{id:uid},"camera",res.url,res.creditAfterReserve??0,24),
                 reply_markup:{inline_keyboard:rows}
@@ -1173,17 +1174,17 @@ export function createWorker(store){
               return new Response("OK");
             }
             if(d==="m_cnt"){
-              await tg(token,"sendMessage",{chat_id:cid,text:s.contact||"No contact set.",reply_markup:menu(s,uid,owner)});
+              await tgSafe(token,"sendMessage",{chat_id:cid,text:s.contact||"No contact set.",reply_markup:menu(s,uid,owner)});
               return new Response("OK");
             }
             if(isAdm&&d==="a_home"){
               delete s.pending[uid];
               await saveS(s);
-              await tg(token,"sendMessage",{chat_id:cid,text:"Admin Panel",reply_markup:admMenu(uid===owner)});
+              await tgSafe(token,"sendMessage",{chat_id:cid,text:"Admin Panel",reply_markup:admMenu(uid===owner)});
               return new Response("OK");
             }
             if(isAdm&&d==="a_st"){
-              await tg(token,"sendMessage",{chat_id:cid,text:`Users: ${Object.keys(s.users).length} | Cost: ${s.costPerTest} | Welcome: ${s.welcomeCredits}`});
+              await tgSafe(token,"sendMessage",{chat_id:cid,text:`Users: ${Object.keys(s.users).length} | Cost: ${s.costPerTest} | Welcome: ${s.welcomeCredits}`});
               return new Response("OK");
             }
             const pMap={
@@ -1202,7 +1203,7 @@ export function createWorker(store){
             if(isAdm&&pMap[d]){
               s.pending[uid]=pMap[d][0];
               await saveS(s);
-              await tg(token,"sendMessage",{chat_id:cid,text:pMap[d][1]});
+              await tgSafe(token,"sendMessage",{chat_id:cid,text:pMap[d][1]});
             }
             return new Response("OK");
           }
@@ -1212,25 +1213,25 @@ export function createWorker(store){
         const pend=s.pending[uid];
         if(pend){
           delete s.pending[uid];
-          if(pend==="red"){const c=s.codes[txt.toUpperCase()];if(c&&c.uses>0){usr.credits+=c.amt;c.uses--;await saveS(s);await tg(token,"sendMessage",{chat_id:cid,text:`+${c.amt} credits! Balance: ${usr.credits}`});}else{await tg(token,"sendMessage",{chat_id:cid,text:"Invalid or used code."});}return new Response("OK");}
+          if(pend==="red"){const c=s.codes[txt.toUpperCase()];if(c&&c.uses>0){usr.credits+=c.amt;c.uses--;await saveS(s);await tgSafe(token,"sendMessage",{chat_id:cid,text:`+${c.amt} credits! Balance: ${usr.credits}`});}else{await tgSafe(token,"sendMessage",{chat_id:cid,text:"Invalid or used code."});}return new Response("OK");}
           if(!isAdm)return new Response("OK");
           const pts=txt.split(/\s+/);
-          if(pend==="not"){for(const id of Object.keys(s.users))await tg(token,"sendMessage",{chat_id:id,text:txt});await tg(token,"sendMessage",{chat_id:cid,text:"Sent."});}
-          else if(pend==="cnt"){s.contact=txt;await saveS(s);await tg(token,"sendMessage",{chat_id:cid,text:"Contact saved."});}
-          else if(pend==="wmsg"){s.welcomeMsg=txt;await saveS(s);await tg(token,"sendMessage",{chat_id:cid,text:"Welcome saved."});}
-          else if(pend==="wpho"){s.photo=m.photo?.at(-1)?.file_id||txt;await saveS(s);await tg(token,"sendMessage",{chat_id:cid,text:"Photo saved."});}
-          else if(pend==="stk"){s.stickerId=txt;await saveS(s);await tg(token,"sendMessage",{chat_id:cid,text:"Sticker saved."});}
-          else if(pend==="mch"){s.mustChan=txt.toLowerCase()==="off"?"":txt;await saveS(s);await tg(token,"sendMessage",{chat_id:cid,text:"Must-join updated."});}
-          else if(pend==="nch"){s.normChan=txt.toLowerCase()==="off"?"":txt;await saveS(s);await tg(token,"sendMessage",{chat_id:cid,text:"Normal channel updated."});}
-          else if(pend==="add"){const t=s.users[pts[0]]??={credits:s.welcomeCredits,tests:0};t.credits+=Number(pts[1]||0);await saveS(s);await tg(token,"sendMessage",{chat_id:cid,text:`Balance: ${t.credits}`});}
-          else if(pend==="cod"){const code=(pts[2]||randCode()).toUpperCase();s.codes[code]={amt:Number(pts[0]||1),uses:Number(pts[1]||1)};await saveS(s);await tg(token,"sendMessage",{chat_id:cid,text:`Code: ${code}`});}
-          else if(uid===owner&&pend==="gr"){if(!s.admins.includes(pts[0]))s.admins.push(pts[0]);await saveS(s);await tg(token,"sendMessage",{chat_id:cid,text:"Admin granted."});}
-          else if(uid===owner&&pend==="rv"){s.admins=s.admins.filter(x=>x!==pts[0]);await saveS(s);await tg(token,"sendMessage",{chat_id:cid,text:"Admin revoked."});}
+          if(pend==="not"){for(const id of Object.keys(s.users))await tgSafe(token,"sendMessage",{chat_id:id,text:txt});await tgSafe(token,"sendMessage",{chat_id:cid,text:"Sent."});}
+          else if(pend==="cnt"){s.contact=txt;await saveS(s);await tgSafe(token,"sendMessage",{chat_id:cid,text:"Contact saved."});}
+          else if(pend==="wmsg"){s.welcomeMsg=txt;await saveS(s);await tgSafe(token,"sendMessage",{chat_id:cid,text:"Welcome saved."});}
+          else if(pend==="wpho"){s.photo=m.photo?.at(-1)?.file_id||txt;await saveS(s);await tgSafe(token,"sendMessage",{chat_id:cid,text:"Photo saved."});}
+          else if(pend==="stk"){s.stickerId=txt;await saveS(s);await tgSafe(token,"sendMessage",{chat_id:cid,text:"Sticker saved."});}
+          else if(pend==="mch"){s.mustChan=txt.toLowerCase()==="off"?"":txt;await saveS(s);await tgSafe(token,"sendMessage",{chat_id:cid,text:"Must-join updated."});}
+          else if(pend==="nch"){s.normChan=txt.toLowerCase()==="off"?"":txt;await saveS(s);await tgSafe(token,"sendMessage",{chat_id:cid,text:"Normal channel updated."});}
+          else if(pend==="add"){const t=s.users[pts[0]]??={credits:s.welcomeCredits,tests:0};t.credits+=Number(pts[1]||0);await saveS(s);await tgSafe(token,"sendMessage",{chat_id:cid,text:`Balance: ${t.credits}`});}
+          else if(pend==="cod"){const code=(pts[2]||randCode()).toUpperCase();s.codes[code]={amt:Number(pts[0]||1),uses:Number(pts[1]||1)};await saveS(s);await tgSafe(token,"sendMessage",{chat_id:cid,text:`Code: ${code}`});}
+          else if(uid===owner&&pend==="gr"){if(!s.admins.includes(pts[0]))s.admins.push(pts[0]);await saveS(s);await tgSafe(token,"sendMessage",{chat_id:cid,text:"Admin granted."});}
+          else if(uid===owner&&pend==="rv"){s.admins=s.admins.filter(x=>x!==pts[0]);await saveS(s);await tgSafe(token,"sendMessage",{chat_id:cid,text:"Admin revoked."});}
           return new Response("OK");
         }
         await saveS(s);
-        if(s.photo)await tg(token,"sendPhoto",{chat_id:cid,photo:s.photo,caption:s.welcomeMsg,reply_markup:menu(s,uid,owner,u.origin)});
-        else await tg(token,"sendMessage",{chat_id:cid,text:s.welcomeMsg,reply_markup:menu(s,uid,owner,u.origin)});
+        if(s.photo)await tgSafe(token,"sendPhoto",{chat_id:cid,photo:s.photo,caption:s.welcomeMsg,reply_markup:menu(s,uid,owner,u.origin)});
+        else await tgSafe(token,"sendMessage",{chat_id:cid,text:s.welcomeMsg,reply_markup:menu(s,uid,owner,u.origin)});
         return new Response("OK");
       }
       return new Response("Not Found",{status:404});
