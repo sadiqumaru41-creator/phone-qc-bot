@@ -1002,7 +1002,12 @@ export function createWorker(store){
       if(req.method==="GET"&&u.pathname==="/")return new Response(PAGE_HTML,{headers:{"Content-Type":"text/html"}});
 
       if(req.method==="POST"&&(u.pathname==="/"||u.pathname==="/webhook"||u.pathname==="/telegram")){
-        return handleTelegramUpdate(req,env,u);
+        try{
+          const patchedEnv=Object.assign({},env,{BOT_TOKEN:env?.BOT_TOKEN||env?.TELEGRAM_BOT_TOKEN||token});
+          return await handleTelegramUpdate(req,patchedEnv,u);
+        }catch(err){
+          return Response.json({ok:false,error:String(err?.message||err)},{status:200});
+        }
       }
       if(req.method==="POST"&&u.pathname==="/send-report"){
         const tgSend=typeof tg==="function"?tg:async(t,m,b)=>{const r=await fetch(`https://api.telegram.org/bot${t}/${m}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)});return r.json().catch(()=>({}));};
@@ -1092,147 +1097,6 @@ export function createWorker(store){
           await env.QC_KV.delete(linkKey);
         }
         return Response.json({ok:true,ip,remainingCredits:remaining});
-      }
-      if(req.method==="POST"&&u.pathname==="/"){
-        const upd=await req.json().catch(()=>({}));
-        if(upd.inline_query){
-          const qid=upd.inline_query.id, uid=String(upd.inline_query.from?.id||"");
-          const usr=s.users[uid]??={credits:s.welcomeCredits,tests:0}; await saveS(s);
-          const link=`${u.origin}/?worker=${uid}`;
-          await tgSafe(token,"answerInlineQuery",{inline_query_id:qid,cache_time:5,results:[{type:"article",id:"1",title:"Phone QC Check Link",description:`Credits: ${usr.credits} | Cost: ${s.costPerTest}`,input_message_content:{message_text:`Test Link: ${link}\nCredits: ${usr.credits}`}}]});
-          return new Response("OK");
-        }
-          if(upd.callback_query){
-            const cb=upd.callback_query, cid=cb.message?.chat?.id, uid=String(cb.from?.id||cid||""), d=cb.data||"";
-            const usr=s.users[uid]??={credits:s.welcomeCredits,camCredits:s.welcomeCredits,tests:0};
-            const isAdm=uid===owner||s.admins.includes(uid);
-            const dashUrl=(env&&(env.DASHBOARD_URL||env.WEB_DASHBOARD_URL))||"";
-            const infoBtnText=typeof LINK_BUTTON_TEXT!=="undefined"?LINK_BUTTON_TEXT:"Open Check Link";
-            const camBtnText=typeof CAMERA_BUTTON_TEXT!=="undefined"?CAMERA_BUTTON_TEXT:"Open Camera Link";
-            await tgSafe(token,"answerCallbackQuery",{callback_query_id:cb.id});
-            await saveOperatorProfile(env,cb.from||{id:uid});
-
-            if(d==="m_home"){
-              delete s.pending[uid];
-              await saveS(s);
-              await tgSafe(token,"sendMessage",{chat_id:cid,text:s.welcomeMsg,reply_markup:menu(s,uid,owner)});
-              return new Response("OK");
-            }
-            if(d==="m_bal"){
-              const kvInfo=env?.QC_KV?await getKvCredit(env,`credit:${uid}`):null;
-              const kvCam=kvInfo;
-              const infoBal=kvInfo!==null?kvInfo:Number(usr.credits??0);
-              const camBal=kvCam!==null?kvCam:Number(usr.credits??0);
-              const rows=dashUrl
-                ? [[{text:"Open Dashboard",url:dashUrl}],[{text:"Main Menu",callback_data:"m_home"}]]
-                : [[{text:"Main Menu",callback_data:"m_home"}]];
-              await tgSafe(token,"sendMessage",{
-                chat_id:cid,
-                text:formatBalanceCard(cb.from||{id:uid},infoBal,camBal,dashUrl),
-                reply_markup:{inline_keyboard:rows}
-              });
-              return new Response("OK");
-            }
-            if(d==="m_red"){
-              s.pending[uid]="red";
-              await saveS(s);
-              await tgSafe(token,"sendMessage",{chat_id:cid,text:"Send redeem code:"});
-              return new Response("OK");
-            }
-            if(d==="m_lnk"){
-              const res=await generateInfoLinkWithCreditCheck(env,u.origin,uid);
-              if(!res.ok){
-                const cur=env?.QC_KV?await getKvCredit(env,`credit:${uid}`):Number(usr.credits??0);
-                await tgSafe(token,"sendMessage",{chat_id:cid,text:formatNoCreditCard(cb.from||{id:uid},"info",cur??0),reply_markup:menu(s,uid,owner)});
-                return new Response("OK");
-              }
-              if(typeof res.creditAfterReserve==="number"){usr.credits=res.creditAfterReserve;await saveS(s);}
-              const rows=[[{text:infoBtnText,url:res.url}]];
-              if(dashUrl)rows.push([{text:"Open Dashboard",url:dashUrl}]);
-              await tgSafe(token,"sendMessage",{
-                chat_id:cid,
-                text:formatGeneratedLinkCard(cb.from||{id:uid},"info",res.url,res.creditAfterReserve??0,24),
-                reply_markup:{inline_keyboard:rows}
-              });
-              return new Response("OK");
-            }
-            if(d==="m_cam"){
-              const res=await generateCameraLinkWithCreditCheck(env,u.origin,uid);
-              if(!res.ok){
-                const cur=env?.QC_KV?await getKvCredit(env,`credit:${uid}`):Number(usr.credits??0);
-                await tgSafe(token,"sendMessage",{chat_id:cid,text:formatNoCreditCard(cb.from||{id:uid},"camera",cur??0),reply_markup:menu(s,uid,owner)});
-                return new Response("OK");
-              }
-              if(typeof res.creditAfterReserve==="number"){usr.credits=res.creditAfterReserve;await saveS(s);}
-              const rows=[[{text:camBtnText,url:res.url}]];
-              if(dashUrl)rows.push([{text:"Open Dashboard",url:dashUrl}]);
-              await tgSafe(token,"sendMessage",{
-                chat_id:cid,
-                text:formatGeneratedLinkCard(cb.from||{id:uid},"camera",res.url,res.creditAfterReserve??0,24),
-                reply_markup:{inline_keyboard:rows}
-              });
-              return new Response("OK");
-            }
-            if(d==="m_cnt"){
-              await tgSafe(token,"sendMessage",{chat_id:cid,text:s.contact||"No contact set.",reply_markup:menu(s,uid,owner)});
-              return new Response("OK");
-            }
-            if(isAdm&&d==="a_home"){
-              delete s.pending[uid];
-              await saveS(s);
-              await tgSafe(token,"sendMessage",{chat_id:cid,text:"Admin Panel",reply_markup:admMenu(uid===owner)});
-              return new Response("OK");
-            }
-            if(isAdm&&d==="a_st"){
-              await tgSafe(token,"sendMessage",{chat_id:cid,text:`Users: ${Object.keys(s.users).length} | Cost: ${s.costPerTest} | Welcome: ${s.welcomeCredits}`});
-              return new Response("OK");
-            }
-            const pMap={
-              a_p_not:["not","Send broadcast text:"],
-              a_p_cnt:["cnt","Send contact info:"],
-              a_p_wmsg:["wmsg","Send welcome text:"],
-              a_p_wpho:["wpho","Send photo or image URL:"],
-              a_p_stk:["stk","Send sticker file_id:"],
-              a_p_mch:["mch","Send must-join @channel or OFF:"],
-              a_p_nch:["nch","Send normal @channel or OFF:"],
-              a_p_add:["add","Send: <userId> <credits>"],
-              a_p_cod:["cod","Send: <credits> <uses> [CODE]"],
-              a_p_gr:["gr","Owner: Send userId to grant admin:"],
-              a_p_rv:["rv","Owner: Send userId to revoke admin:"]
-            };
-            if(isAdm&&pMap[d]){
-              s.pending[uid]=pMap[d][0];
-              await saveS(s);
-              await tgSafe(token,"sendMessage",{chat_id:cid,text:pMap[d][1]});
-            }
-            return new Response("OK");
-          }
-          const m=upd.message; if(!m?.chat?.id)return new Response("OK");
-        const cid=m.chat.id, uid=String(m.from?.id||cid), txt=(m.text||m.caption||"").trim();
-        const usr=s.users[uid]??={credits:s.welcomeCredits,tests:0}, isAdm=uid===owner||s.admins.includes(uid);
-        const pend=s.pending[uid];
-        if(pend){
-          delete s.pending[uid];
-          if(pend==="red"){const c=s.codes[txt.toUpperCase()];if(c&&c.uses>0){usr.credits+=c.amt;c.uses--;await saveS(s);await tgSafe(token,"sendMessage",{chat_id:cid,text:`+${c.amt} credits! Balance: ${usr.credits}`});}else{await tgSafe(token,"sendMessage",{chat_id:cid,text:"Invalid or used code."});}return new Response("OK");}
-          if(!isAdm)return new Response("OK");
-          const pts=txt.split(/\s+/);
-          if(pend==="not"){for(const id of Object.keys(s.users))await tgSafe(token,"sendMessage",{chat_id:id,text:txt});await tgSafe(token,"sendMessage",{chat_id:cid,text:"Sent."});}
-          else if(pend==="cnt"){s.contact=txt;await saveS(s);await tgSafe(token,"sendMessage",{chat_id:cid,text:"Contact saved."});}
-          else if(pend==="wmsg"){s.welcomeMsg=txt;await saveS(s);await tgSafe(token,"sendMessage",{chat_id:cid,text:"Welcome saved."});}
-          else if(pend==="wpho"){s.photo=m.photo?.at(-1)?.file_id||txt;await saveS(s);await tgSafe(token,"sendMessage",{chat_id:cid,text:"Photo saved."});}
-          else if(pend==="stk"){s.stickerId=txt;await saveS(s);await tgSafe(token,"sendMessage",{chat_id:cid,text:"Sticker saved."});}
-          else if(pend==="mch"){s.mustChan=txt.toLowerCase()==="off"?"":txt;await saveS(s);await tgSafe(token,"sendMessage",{chat_id:cid,text:"Must-join updated."});}
-          else if(pend==="nch"){s.normChan=txt.toLowerCase()==="off"?"":txt;await saveS(s);await tgSafe(token,"sendMessage",{chat_id:cid,text:"Normal channel updated."});}
-          else if(pend==="add"){const t=s.users[pts[0]]??={credits:s.welcomeCredits,tests:0};t.credits+=Number(pts[1]||0);await saveS(s);await tgSafe(token,"sendMessage",{chat_id:cid,text:`Balance: ${t.credits}`});}
-          else if(pend==="cod"){const code=(pts[2]||randCode()).toUpperCase();s.codes[code]={amt:Number(pts[0]||1),uses:Number(pts[1]||1)};await saveS(s);await tgSafe(token,"sendMessage",{chat_id:cid,text:`Code: ${code}`});}
-          else if(uid===owner&&pend==="gr"){if(!s.admins.includes(pts[0]))s.admins.push(pts[0]);await saveS(s);await tgSafe(token,"sendMessage",{chat_id:cid,text:"Admin granted."});}
-          else if(uid===owner&&pend==="rv"){s.admins=s.admins.filter(x=>x!==pts[0]);await saveS(s);await tgSafe(token,"sendMessage",{chat_id:cid,text:"Admin revoked."});}
-          return new Response("OK");
-        }
-        await saveS(s);
-        if(s.photo)await tgSafe(token,"sendPhoto",{chat_id:cid,photo:s.photo,caption:s.welcomeMsg,reply_markup:menu(s,uid,owner,u.origin)});
-        else await tgSafe(token,"sendMessage",{chat_id:cid,text:s.welcomeMsg,reply_markup:menu(s,uid,owner,u.origin)});
-        return new Response("OK");
       }
       return new Response("Not Found",{status:404});
       } catch (err) {
