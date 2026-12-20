@@ -920,7 +920,7 @@ const tempMailKeyboard = {
     const menu=(s,uid,adm)=>{
       const rows=[
         [{text:"Balance",callback_data:"m_bal"},{text:"Redeem Code",callback_data:"m_red"}],
-        [{text:"Check Info",callback_data:"m_lnk"},],
+        [{text:"Check Info",callback_data:"m_lnk"},{text:"Temp Mail",callback_data:"tm_new"},{text:"Check Mail",callback_data:"tm_check"}],
         [{text:"Contact Admin",callback_data:"m_cnt"}]
       ];
       if(String(uid)===adm||s.admins.includes(String(uid))){
