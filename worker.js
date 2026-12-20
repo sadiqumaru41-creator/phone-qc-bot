@@ -1073,7 +1073,7 @@ const tempMailKeyboard = {
         state.pending[uid] = "redeem_code";
         await saveS(state);
         await tgSafe(token, "sendMessage", { chat_id: chatId, text: "Send your redeem code:" });
-      } else if (data === "m_lnk" || data === "m_cam") {
+      } else if (data === "m_lnk") {
         await makeLink(chatId, user);
       } else if (data === "m_cnt") {
         await tgSafe(token, "sendMessage", { chat_id: chatId, text: state.contact || "Contact admin via support." });
