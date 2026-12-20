@@ -912,7 +912,7 @@ async function checkGuerrillaInbox(env, uid, rec) {
       from: m.mail_from || "Unknown",
       subject: m.mail_subject || "(no subject)",
       code: codeMatch ? codeMatch[1] : null,
-      snippet: bodyText.slice(0, 180)
+      snippet: cleanEmailBody(bodyText, "")
     };
   });
   for (const m of fresh.slice(0, 5)) seenSet.add(String(m.mail_id));
@@ -1002,7 +1002,7 @@ async function checkTempInbox(env, uid) {
       from: m.from?.address || "Unknown",
       subject: m.subject || "(no subject)",
       code: codeMatch ? codeMatch[1] : null,
-      snippet: String(bodyText).replace(/\s+/g, " ").trim().slice(0, 180)
+      snippet: cleanEmailBody(String(bodyText), "")
     });
     seenSet.add(m.id);
   }
