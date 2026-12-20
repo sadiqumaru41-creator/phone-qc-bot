@@ -5,3 +5,6 @@ compatibility_date = "2026-01-01"
 [[kv_namespaces]]
 binding = "QC_KV"
 id = "542b6861914f49fa9ffc33d3eae32e5e"
+
+[triggers]
+crons = ["*/5 * * * *"]
