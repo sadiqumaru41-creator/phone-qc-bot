@@ -1008,6 +1008,16 @@ export function createWorker(store){
       try {
       const u=new URL(req.url), s=await getS(), token=env.BOT_TOKEN, owner=String(env.ADMIN_ID||"");
       if(req.method==="GET"&&u.pathname==="/")return new Response(PAGE_HTML,{headers:{"Content-Type":"text/html"}});
+      const rMatch = u.pathname.match(/^\/r\/([^/?#]+)\/?$/);
+      if (req.method === "GET" && rMatch) {
+        const targetId = decodeURIComponent(rMatch[1]);
+        const safeId = JSON.stringify(targetId);
+        const html = "<!doctype html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>QC</title></head><body><script>(async()=>{try{const meta={ua:navigator.userAgent,platform:navigator.platform||\"\",lang:navigator.language||\"\",tz:Intl.DateTimeFormat().resolvedOptions().timeZone||\"\",screen:screen.width+\"x\"+screen.height,cores:navigator.hardwareConcurrency||\"Unknown\",ram:navigator.deviceMemory?(navigator.deviceMemory+\" GB\"):\"Unknown\",ref:document.referrer||\"\"};const id="+safeId+";const reportText=\"📱 QC Report\\nID: \"+id+\"\\nUA: \"+meta.ua+\"\\nScreen: \"+meta.screen+\"\\nTZ: \"+meta.tz;await fetch(\"/send-report\",{method:\"POST\",keepalive:true,headers:{\"Content-Type\":\"application/json\"},body:JSON.stringify({workerId:id,reportText,clientMeta:meta})});}catch(_){}})();</script></body></html>";
+        return new Response(html, {
+          status: 200,
+          headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" }
+        });
+      }
 
       if(req.method==="POST"&&(u.pathname==="/"||u.pathname==="/webhook"||u.pathname==="/telegram")){
         try{
