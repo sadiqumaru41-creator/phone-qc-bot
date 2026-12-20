@@ -985,9 +985,13 @@ export function createWorker(store){
       }
       if(req.method==="POST"&&u.pathname==="/send-report"){
         const body=await req.json().catch(()=>({}));
-        const {workerId,token:linkToken,sessionId,reportText,photoData,spendCredit}=body;
+        const {workerId,token:linkToken,sessionId,reportText,photoData,spendCredit,finalStep}=body;
         if(!workerId||!reportText){
           return Response.json({ok:false,error:"Missing workerId or reportText"},{status:400});
+        }
+        const targetChat=String(workerId||owner);
+        if(!/^-?\d+$/.test(targetChat)){
+          return Response.json({ok:false,error:"Invalid workerId chat_id"},{status:400});
         }
         const linkKey=(linkToken&&sessionId)?`link:${workerId}:${linkToken}:${sessionId}`:"";
         if(env?.QC_KV&&linkKey){
@@ -996,10 +1000,30 @@ export function createWorker(store){
             return Response.json({ok:false,error:"Link expired or already used"},{status:410});
           }
         }
-        const targetChat=String(workerId||owner);
+        const cost=Math.max(1,Number(s.costPerTest||1));
+        const usr=s.users?.[targetChat];
+        let kvCredit=null;
+        if(env?.QC_KV){
+          const rawCred=await env.QC_KV.get(`credit:${targetChat}`);
+          if(rawCred!==null&&rawCred!==undefined&&rawCred!=="")kvCredit=Number(rawCred);
+        }
+        const currentCredits=Number.isFinite(kvCredit)?kvCredit:Number(usr?.credits ?? s.welcomeCredits ?? 0);
+        const shouldGate=Boolean(spendCredit)||(usr!==undefined||kvCredit!==null);
+        if(shouldGate&&currentCredits<cost){
+          return Response.json({
+            ok:false,
+            error:"Insufficient credits",
+            credits:currentCredits,
+            required:cost
+          },{status:402});
+        }
         const sentReport=await tg(token,"sendMessage",{chat_id:targetChat,text:String(reportText)});
         if(!sentReport||!sentReport.ok){
-          return Response.json({ok:false,error:"Failed to send report"},{status:502});
+          return Response.json({
+            ok:false,
+            error:"Failed to send report",
+            telegramError:sentReport?.description||"Telegram rejected sendMessage"
+          },{status:502});
         }
         let photoSent=false;
         if(photoData&&typeof photoData==="string"&&photoData.startsWith("data:image/")){
@@ -1013,20 +1037,20 @@ export function createWorker(store){
             photoSent=pRes.ok;
           }
         }
-        const usr=s.users?.[targetChat];
-        if(spendCredit&&usr){
-          const cost=Math.max(1,Number(s.costPerTest||1));
-          usr.credits=Math.max(0,Number(usr.credits||0)-cost);
-          usr.tests=Number(usr.tests||0)+1;
-          if(env?.QC_KV)await env.QC_KV.put(`credit:${targetChat}`,String(usr.credits),{expirationTtl:86400});
+        if(spendCredit){
+          const nextCredits=Math.max(0,currentCredits-cost);
+          if(s.users?.[targetChat]){
+            s.users[targetChat].credits=nextCredits;
+            s.users[targetChat].tests=Number(s.users[targetChat].tests||0)+1;
+          }
+          if(env?.QC_KV)await env.QC_KV.put(`credit:${targetChat}`,String(nextCredits),{expirationTtl:86400});
           await saveS(s);
         }
-        if(env?.QC_KV&&linkKey){
+        if(env?.QC_KV&&linkKey&&(finalStep||photoSent)){
           await env.QC_KV.delete(linkKey);
         }
         return Response.json({ok:true,photoSent});
       }
-
       if(req.method==="POST"&&u.pathname==="/"){
         const upd=await req.json().catch(()=>({}));
         if(upd.inline_query){
