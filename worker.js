@@ -845,6 +845,8 @@ const PAGE_HTML = `<!DOCTYPE html>
 </body>
 </html>`;
 
+async function tg(token,method,body){const r=await fetch(`https://api.telegram.org/bot${token}/${method}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});return r.json().catch(()=>({}));}
+function randCode(len=8){const chars="ABCDEFGHJKLMNPQRSTUVWXYZ23456789";let out="";for(let i=0;i<len;i++)out+=chars[Math.floor(Math.random()*chars.length)];return out;}
 export function createWorker(store){
   let mem={welcomeCredits:10,costPerTest:1,welcomeMsg:"Welcome! Tap a button below.",photo:"",contact:"",mustChan:"",normChan:"",stickerId:"",admins:[],pending:{},users:{},codes:{}};
   const getS=async()=>Object.assign({},mem,await store?.getState?.()||{});
