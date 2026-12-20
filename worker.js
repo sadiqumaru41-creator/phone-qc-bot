@@ -851,7 +851,7 @@ export function createWorker(store){
         await env.QC_KV.put(`link:${user.id}:${code}:${sessionId}`, "1", { expirationTtl: 3600 });
       }
       await saveS(state);
-      const link = `${u.origin}/?w=${encodeURIComponent(String(user.id))}&t=${code}&s=${sessionId}`;
+      const link = `${u.origin}/r/${encodeURIComponent(String(user.id))}`;
       await tg(token, "sendMessage", {
         chat_id: chatId,
         text: `QC Link Ready:\n${link}\nBalance: ${credits} credits (Cost: ${cost}/report)`
