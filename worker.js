@@ -865,7 +865,7 @@ export function createWorker(store){
           text: `makeLink error: ${String(e?.message || e)}`
         });
       }
-    };;
+    };;;
 
     if (update.callback_query) {
       const cq = update.callback_query;
