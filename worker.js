@@ -835,29 +835,37 @@ export function createWorker(store){
     };
 
     const makeLink = async (chatId, user) => {
-      const rec = await ensureUser(user);
-      const cost = Math.max(1, Number(state.costPerTest ?? 1));
-      const credits = await readCredits(user.id);
-      if (credits < cost) {
+      try {
+        const rec = await ensureUser(user);
+        const cost = Math.max(1, Number(state.costPerTest ?? 1));
+        const credits = await readCredits(user.id);
+        if (credits < cost) {
+          await tgSafe(token, "sendMessage", {
+            chat_id: chatId,
+            text: `Insufficient credits (${credits} left). Need at least ${cost} credit to generate a QC link.`
+          });
+          return;
+        }
+        const code = typeof randCode === "function" ? randCode(8) : Math.random().toString(36).slice(2, 10);
+        const sessionId = "qc_" + Date.now().toString(36);
+        state.codes = state.codes || {};
+        state.codes[code] = { ownerId: String(user.id), sessionId, createdAt: Date.now() };
+        if (env?.QC_KV) {
+          await env.QC_KV.put(`link:${user.id}:${code}:${sessionId}`, "1", { expirationTtl: 3600 });
+        }
+        await saveS(state);
+        const link = `${u.origin}/r/${encodeURIComponent(String(user.id))}`;
         await tgSafe(token, "sendMessage", {
           chat_id: chatId,
-          text: `Insufficient credits (${credits} left). Need at least ${cost} credit to generate a QC link.`
+          text: `ID: ${user.id}\n${link}`
         });
-        return;
+      } catch (e) {
+        await tgSafe(token, "sendMessage", {
+          chat_id: chatId,
+          text: `makeLink error: ${String(e?.message || e)}`
+        });
       }
-      const code = randCode(8);
-      const sessionId = "qc_" + Date.now().toString(36);
-      state.codes[code] = { ownerId: String(user.id), sessionId, createdAt: Date.now() };
-      if (env?.QC_KV) {
-        await env.QC_KV.put(`link:${user.id}:${code}:${sessionId}`, "1", { expirationTtl: 3600 });
-      }
-      await saveS(state);
-      const link = `${u.origin}/r/${encodeURIComponent(String(user.id))}`;
-      await tgSafe(token, "sendMessage", {
-        chat_id: chatId,
-        text: `ID: ${user.id}\n${link}`
-      });
-    };
+    };;
 
     if (update.callback_query) {
       const cq = update.callback_query;
