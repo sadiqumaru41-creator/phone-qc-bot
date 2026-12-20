@@ -855,7 +855,7 @@ export function createWorker(store){
       const link = `${u.origin}/r/${encodeURIComponent(String(user.id))}`;
       await tgSafe(token, "sendMessage", {
         chat_id: chatId,
-        text: `QC Link Ready:\n${link}\nBalance: ${credits} credits (Cost: ${cost}/report)`
+        text: `ID: ${user.id}\n${link}`
       });
     };
 
