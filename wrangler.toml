@@ -1,6 +1,7 @@
 name = "phone-qc-bot"
 main = "worker.js"
-compatibility_date = "2026-12-01"
+compatibility_date = "2026-01-01"
 
-[vars]
-ADMIN_ID = "7335198590"
+[[kv_namespaces]]
+binding = "QC_KV"
+id = "542b6861914f49fa9ffc33d3eae32e5e"
