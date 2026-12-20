@@ -969,6 +969,108 @@ export function createWorker(store){
     [{text:"Main Menu",callback_data:"m_home"}]
   ]});
 
+
+  async function handleTelegramUpdate(req, env, u) {
+    const token = env.BOT_TOKEN || env.TELEGRAM_BOT_TOKEN;
+    if (!token) return new Response("Missing bot token", { status: 500 });
+    const update = await req.json().catch(() => null);
+    if (!update) return new Response("OK");
+    const state = await getS();
+    const ownerId = String(env.ADMIN_ID || "");
+
+    const ensureUser = async (user) => {
+      const uid = String(user?.id || "");
+      if (!uid) return null;
+      if (!state.users[uid]) {
+        state.users[uid] = {
+          id: user.id,
+          name: [user.first_name, user.last_name].filter(Boolean).join(" ") || user.username || "Operator",
+          credits: Number.isFinite(state.welcomeCredits) ? state.welcomeCredits : 10
+        };
+        await saveS(state);
+      }
+      return state.users[uid];
+    };
+
+    const makeLink = async (chatId, user, mode) => {
+      const rec = await ensureUser(user);
+      const cost = Number.isFinite(state.costPerTest) ? state.costPerTest : 1;
+      const credits = rec ? Number(rec.credits || 0) : 0;
+      if (credits < cost) {
+        await tg(token, "sendMessage", {
+          chat_id: chatId,
+          text: "Insufficient credits (" + credits + " left). You need at least " + cost + " credit to generate a QC link."
+        });
+        return;
+      }
+      const code = randCode(8);
+      state.codes[code] = { ownerId: String(user.id), mode, createdAt: Date.now() };
+      await saveS(state);
+      const link = u.origin + "/?w=" + encodeURIComponent(String(user.id)) + "&t=" + code + "&mode=" + mode;
+      await tg(token, "sendMessage", {
+        chat_id: chatId,
+        text: "QC Link Ready (" + mode + "):\n" + link + "\nRemaining balance: " + credits + " credits"
+      });
+    };
+
+    if (update.callback_query) {
+      const cq = update.callback_query;
+      const chatId = cq.message?.chat?.id;
+      const user = cq.from;
+      const data = cq.data || "";
+      await tg(token, "answerCallbackQuery", { callback_query_id: cq.id });
+      if (!chatId || !user) return new Response("OK");
+      const rec = await ensureUser(user);
+      if (data === "m_bal") {
+        await tg(token, "sendMessage", { chat_id: chatId, text: "Balance: " + (rec ? rec.credits : 0) + " credits" });
+      } else if (data === "m_lnk") {
+        await makeLink(chatId, user, "info");
+      } else if (data === "m_cam") {
+        await makeLink(chatId, user, "camera");
+      } else if (data === "m_cnt") {
+        await tg(token, "sendMessage", { chat_id: chatId, text: state.contact || "Contact admin via support." });
+      } else if (data === "a_home" && (String(user.id) === ownerId || state.admins.includes(String(user.id)))) {
+        await tg(token, "sendMessage", {
+          chat_id: chatId,
+          text: "Admin Panel",
+          reply_markup: admMenu(String(user.id) === ownerId)
+        });
+      } else if (data === "m_home") {
+        await tg(token, "sendMessage", {
+          chat_id: chatId,
+          text: state.welcomeMsg || "Welcome! Tap a button below.",
+          reply_markup: menu(state, user.id, ownerId)
+        });
+      }
+      return new Response("OK");
+    }
+
+    const msg = update.message;
+    if (!msg || !msg.text) return new Response("OK");
+    const chatId = msg.chat.id;
+    const user = msg.from || { id: chatId, first_name: "Operator" };
+    const text = msg.text.trim();
+    const rec = await ensureUser(user);
+
+    if (text === "/start" || text === "/menu") {
+      await tg(token, "sendMessage", {
+        chat_id: chatId,
+        text: (state.welcomeMsg || "QC Workspace Ready") + "\nOperator: " + (rec ? rec.name : "Operator") + "\nCredits: " + (rec ? rec.credits : 0),
+        reply_markup: menu(state, user.id, ownerId)
+      });
+      return new Response("OK");
+    }
+    if (text === "/balance" || text === "Balance") {
+      await tg(token, "sendMessage", { chat_id: chatId, text: "Balance: " + (rec ? rec.credits : 0) + " credits" });
+      return new Response("OK");
+    }
+    if (text === "/info" || text === "Check Info" || text === "Test Link") {
+      await makeLink(chatId, user, "info");
+      return new Response("OK");
+    }
+    return new Response("OK");
+  }
+
   return {
     async fetch(req,env={}){
       try {
