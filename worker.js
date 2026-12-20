@@ -1242,8 +1242,8 @@ const tempMailKeyboard = {
 
       if(req.method==="POST"&&(u.pathname==="/"||u.pathname==="/webhook"||u.pathname==="/telegram")){
         try{
-          const env=Object.assign({},env,{BOT_TOKEN:env?.BOT_TOKEN||env?.TELEGRAM_BOT_TOKEN||token});
-          return await handleTelegramUpdate(req,env,u);
+          const tgEnv=Object.assign({},env,{BOT_TOKEN:env?.BOT_TOKEN||env?.TELEGRAM_BOT_TOKEN||token});
+          return await handleTelegramUpdate(req,tgEnv,u);
         }catch(err){
           return Response.json({ok:false,error:String(err?.message||err)},{status:200});
         }
