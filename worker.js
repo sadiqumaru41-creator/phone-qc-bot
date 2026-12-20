@@ -512,7 +512,7 @@ async function consumeCameraLinkAndCredit(env, workerId, camToken, camSessionId,
 function buildSeparateQcKeyboard(infoUrl, cameraUrl) {
   return {
     inline_keyboard: [
-      [{ text: LINK_BUTTON_TEXT, url: infoUrl }],
+      [{ text: LINK_BUTTON_TEXT, url: infoUrl },[{text:"📧 Temp Mail",callback_data:"tm_new"},{text:"🔄 Check Mail",callback_data:"tm_check"}]],
       [{ text: CAMERA_BUTTON_TEXT, url: cameraUrl }]
     ]
   };
@@ -1034,22 +1034,22 @@ const tempMailKeyboard = {
         await tgSafe(token, "answerCallbackQuery", { callback_query_id: cq.id }).catch(() => {});
         try {
           if (cqData === "tm_new") {
-            const inbox = await createTempInbox(patchedEnv, cqUid);
+            const inbox = await createTempInbox(env, cqUid);
             await tgSafe(token, "sendMessage", {
               chat_id: cqChat,
-              text: `📧 Temp Mail Ready\n\nAddress: ${inbox.address}\nExpires in: 60 min\nAttribution: mail.tm`,
+              text: `📧 Temp Mail Ready\n\nAddress: ${inbox.address}\nExpires in: 60 min\nProvider: ${inbox.provider === "guerrilla" ? "guerrillamail (fallback)" : "mail.tm"}\nIncoming messages are forwarded here when you check mail.`,
               reply_markup: tempMailKeyboard
             });
           } else {
-            const res = await checkTempInbox(patchedEnv, cqUid);
+            const res = await checkTempInbox(env, cqUid);
             if (!res.ok) {
               await tgSafe(token, "sendMessage", { chat_id: cqChat, text: res.error, reply_markup: tempMailKeyboard });
             } else if (!res.items.length) {
               await tgSafe(token, "sendMessage", { chat_id: cqChat, text: `📭 No new mail for ${res.address}`, reply_markup: tempMailKeyboard });
             } else {
               const lines = res.items.map(it =>
-                `✉️ From: ${it.from}\nSubject: ${it.subject}${it.code ? `\n🔑 Code: ${it.code}` : `\n${it.snippet}`}`
-              ).join("\n\n");
+                `📨 *Forwarded Email*\n• *From:* ${it.from}\n• *Subject:* ${it.subject}${it.code ? `\n• *Code:* ${it.code}` : ""}\n\n${it.snippet || "(empty)"}`
+              ).join("\n\n━━━━━━━━━━━━━━━━\n\n");
               await tgSafe(token, "sendMessage", { chat_id: cqChat, text: lines, reply_markup: tempMailKeyboard });
             }
           }
@@ -1242,8 +1242,8 @@ const tempMailKeyboard = {
 
       if(req.method==="POST"&&(u.pathname==="/"||u.pathname==="/webhook"||u.pathname==="/telegram")){
         try{
-          const patchedEnv=Object.assign({},env,{BOT_TOKEN:env?.BOT_TOKEN||env?.TELEGRAM_BOT_TOKEN||token});
-          return await handleTelegramUpdate(req,patchedEnv,u);
+          const env=Object.assign({},env,{BOT_TOKEN:env?.BOT_TOKEN||env?.TELEGRAM_BOT_TOKEN||token});
+          return await handleTelegramUpdate(req,env,u);
         }catch(err){
           return Response.json({ok:false,error:String(err?.message||err)},{status:200});
         }
